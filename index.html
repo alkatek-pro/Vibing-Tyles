@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <title>Vibing Tyles — Juego de Ritmo Musical</title>
+  <meta name="description" content="Vibing Tyles: toca el ritmo al estilo Magic Tiles 3 con canciones integradas, búsqueda en YouTube o tu música local en 4 modos: Fácil, Medio, Difícil y Extremo." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- ==================== VIEW 1: LIBRARY & HOME ==================== -->
+    <section id="view-library" class="view view-library active" aria-label="Biblioteca de canciones">
+      <div class="library-ambient" aria-hidden="true"><span></span><span></span><span></span></div>
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span class="tile-key k1"></span>
+            <span class="tile-key k2"></span>
+            <span class="tile-key k3"></span>
+            <span class="tile-key k4"></span>
+          </div>
+          <div class="brand-copy">
+            <h1>Vibing Tyles</h1>
+            <p class="brand-sub">Siente el ritmo • Piano, YouTube y audio local</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="player-trophies" title="Estrellas y coronas acumuladas">
+            <span class="trophy-pill trophy-stars">★ <strong id="total-stars-count" class="mono">0</strong></span>
+            <span class="trophy-pill trophy-crowns">👑 <strong id="total-crowns-count" class="mono">0</strong></span>
+          </div>
+          <a id="btn-download-zip" class="btn btn-secondary" href="./download-zip" download="vibing-tyles-project.zip" title="Descargar el proyecto completo (.zip) para abrir en Antigravity local">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span class="hide-sm">Descargar .ZIP</span>
+          </a>
+          <a id="btn-download-local" class="btn btn-ghost" href="./download" download="vibing-tyles.html" title="Descargar archivo único para abrir en tu ordenador">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span class="hide-sm">HTML único</span>
+          </a>
+          <button id="btn-open-themes" class="btn btn-ghost" type="button" title="Personalizar tema visual de la app">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+            <span class="hide-sm">Temas</span>
+          </button>
+          <button id="btn-open-settings" class="btn btn-ghost" type="button" title="Configuración y controles">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span class="hide-sm">Ajustes</span>
+          </button>
+          <button id="btn-open-add-song" class="btn btn-primary" type="button">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span>Añadir canción</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="library-layout">
+        <!-- Left column: Song list & filters -->
+        <div class="library-main">
+          <div class="toolbar">
+            <div class="filter-tabs" role="tablist" aria-label="Filtrar canciones">
+              <button class="filter-tab active" data-filter="all" role="tab" aria-selected="true" type="button">Todas</button>
+              <button class="filter-tab" data-filter="builtin" role="tab" aria-selected="false" type="button">Piano &amp; Studio</button>
+              <button class="filter-tab" data-filter="youtube" role="tab" aria-selected="false" type="button">YouTube</button>
+              <button class="filter-tab" data-filter="local" role="tab" aria-selected="false" type="button">Locales</button>
+            </div>
+            <div class="search-box">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="song-search" type="search" placeholder="Filtrar biblioteca..." autocomplete="off" />
+            </div>
+            <div class="backup-actions" aria-label="Copia de seguridad de canciones">
+              <button id="btn-export-library" class="btn btn-secondary btn-sm" type="button" title="Exportar tus canciones guardadas y récords a un archivo">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Exportar</span>
+              </button>
+              <button id="btn-import-library" class="btn btn-secondary btn-sm" type="button" title="Importar un archivo de canciones guardado en otro dispositivo">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span>Importar</span>
+              </button>
+              <input id="import-library-input" type="file" accept=".json,application/json" class="hidden" />
+            </div>
+          </div>
+
+          <div id="yt-library-search-bar" class="yt-library-search-bar hidden">
+            <div class="input-with-btn">
+              <input id="yt-lib-search-input" type="search" placeholder="Buscar cualquier canción en YouTube desde la app (ej. Daft Punk Get Lucky)..." autocomplete="off" />
+              <button id="btn-yt-lib-search" class="btn btn-primary btn-sm" type="button">Buscar en YouTube</button>
+            </div>
+          </div>
+
+          <div id="song-list" class="song-list" role="list">
+            <!-- Populated by app.js -->
+          </div>
+
+          <div id="empty-state" class="empty-state hidden">
+            <div class="empty-icon">♪</div>
+            <h3>No hay canciones en esta categoría</h3>
+            <p>Añade cualquier enlace de YouTube o sube un archivo MP3, WAV u OGG desde tu dispositivo.</p>
+            <button id="btn-empty-add" class="btn btn-primary" type="button">Añadir primera canción</button>
+          </div>
+        </div>
+
+        <!-- Right column: Selected Song Launch Deck -->
+        <aside id="launch-deck" class="launch-deck" aria-label="Panel de lanzamiento">
+          <div class="deck-cover" id="deck-cover">
+            <img id="deck-thumb" class="deck-thumb hidden" alt="" />
+            <div class="deck-cover-overlay">
+              <span id="deck-source-badge" class="source-pill">Piano Studio</span>
+              <span id="deck-bpm-badge" class="meta-pill">126 BPM</span>
+            </div>
+            <div class="deck-cover-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <div class="deck-cover-art" id="deck-cover-art" aria-hidden="true">♪</div>
+          </div>
+
+          <div class="deck-body">
+            <div class="deck-title-row">
+              <div>
+                <h2 id="deck-title">Para Elisa</h2>
+                <p id="deck-artist" class="deck-artist">Ludwig van Beethoven</p>
+              </div>
+              <div class="deck-title-actions">
+                <button id="btn-edit-yt-song" class="btn-icon hidden" type="button" title="Ajustar BPM e inicio de YouTube">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                </button>
+                <button id="btn-delete-song" class="btn-icon danger hidden" type="button" title="Eliminar canción personalizada">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- 4 Difficulty Modes -->
+            <div class="section-block">
+              <div class="section-label">
+                <span>Modo de dificultad</span>
+                <span id="deck-chart-info" class="mono-subtle">~180 notas</span>
+              </div>
+              <div class="difficulty-grid" id="difficulty-selector" role="radiogroup" aria-label="Seleccionar dificultad">
+                <button class="diff-card diff-easy" data-diff="easy" role="radio" aria-checked="false" type="button">
+                  <span class="diff-name">Fácil</span>
+                  <span class="diff-speed">1.0×</span>
+                  <span class="diff-stars" data-diff-stars="easy">☆☆☆</span>
+                </button>
+                <button class="diff-card diff-medium active" data-diff="medium" role="radio" aria-checked="true" type="button">
+                  <span class="diff-name">Medio</span>
+                  <span class="diff-speed">1.3×</span>
+                  <span class="diff-stars" data-diff-stars="medium">☆☆☆</span>
+                </button>
+                <button class="diff-card diff-hard" data-diff="hard" role="radio" aria-checked="false" type="button">
+                  <span class="diff-name">Difícil</span>
+                  <span class="diff-speed">1.65×</span>
+                  <span class="diff-stars" data-diff-stars="hard">☆☆☆</span>
+                </button>
+                <button class="diff-card diff-extreme" data-diff="extreme" role="radio" aria-checked="false" type="button">
+                  <span class="diff-name">Extremo</span>
+                  <span class="diff-speed">2.05×</span>
+                  <span class="diff-stars" data-diff-stars="extreme">☆☆☆</span>
+                </button>
+              </div>
+              <p id="diff-description" class="diff-desc">Ritmo clásico de Vibing Tyles con escaleras fluidas y notas largas.</p>
+            </div>
+
+            <!-- Ruleset selector -->
+            <div class="section-block">
+              <div class="section-label"><span>Reglas de partida</span></div>
+              <div class="segmented-control" id="ruleset-selector">
+                <button class="seg-btn active" data-ruleset="classic" type="button" title="Un solo fallo termina la partida, al estilo clásico">Clásico (1 fallo)</button>
+                <button class="seg-btn" data-ruleset="lives" type="button" title="Tienes 3 corazones antes de perder">3 Vidas</button>
+                <button class="seg-btn" data-ruleset="practice" type="button" title="No puedes perder: ideal para practicar">Práctica</button>
+              </div>
+            </div>
+
+            <!-- Best record for selected song + difficulty -->
+            <div class="record-strip" id="deck-record-strip">
+              <div class="record-item">
+                <span class="record-label">Mejor puntuación</span>
+                <strong id="deck-best-score" class="mono">0</strong>
+              </div>
+              <div class="record-item">
+                <span class="record-label">Precisión</span>
+                <strong id="deck-best-acc" class="mono">—</strong>
+              </div>
+              <div class="record-item">
+                <span class="record-label">Combo máx.</span>
+                <strong id="deck-best-combo" class="mono">—</strong>
+              </div>
+            </div>
+
+            <button id="btn-play-song" class="btn btn-play-hero" type="button">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Jugar ahora</span>
+            </button>
+
+            <div class="controls-hint">
+              <span>Teclado: <kbd id="hint-k0">D</kbd> <kbd id="hint-k1">F</kbd> <kbd id="hint-k2">J</kbd> <kbd id="hint-k3">K</kbd></span>
+              <span class="dot-sep">•</span>
+              <span>O haz clic / toca directo sobre cualquier tecla al caer</span>
+            </div>
+          </div>
+        </aside>
+      </main>
+    </section>
+
+    <!-- ==================== VIEW 2: GAMEPLAY STAGE ==================== -->
+    <section id="view-game" class="view view-game" aria-label="Escenario de juego">
+      <!-- Side ambient info on desktop -->
+      <div class="game-backdrop">
+        <div class="game-side-panel game-side-left">
+          <div class="side-card">
+            <span class="side-eyebrow" id="game-source-label">PIANO STUDIO</span>
+            <h2 id="game-song-title">Para Elisa</h2>
+            <p id="game-song-artist">Beethoven</p>
+            <div class="side-badges">
+              <span id="game-diff-pill" class="diff-pill diff-medium">MEDIO</span>
+              <span id="game-bpm-pill" class="meta-pill">126 BPM</span>
+            </div>
+          </div>
+
+          <!-- YouTube Mini Player container (visible when playing a YouTube track) -->
+          <div id="yt-stage-box" class="yt-stage-box hidden">
+            <div class="yt-stage-header">
+              <span>Reproductor YouTube</span>
+              <span id="yt-sync-badge" class="sync-dot">Sincronizado</span>
+            </div>
+            <div class="yt-player-frame">
+              <div id="yt-game-player"></div>
+            </div>
+          </div>
+
+          <div class="side-card side-stats">
+            <div class="stat-row"><span>Precisión</span><strong id="side-accuracy" class="mono">100.0%</strong></div>
+            <div class="stat-row"><span>Combo máx.</span><strong id="side-max-combo" class="mono">0</strong></div>
+            <div class="stat-row"><span>Perfectos</span><strong id="side-perfects" class="mono">0</strong></div>
+            <div class="stat-row"><span>Regla</span><strong id="side-ruleset">Clásico</strong></div>
+          </div>
+        </div>
+
+        <!-- Center Magic Tiles 3 Vertical Highway -->
+        <div class="stage-column">
+          <div class="stage-hud-top">
+            <button id="btn-pause" class="hud-btn" type="button" title="Pausar (Esc)" aria-label="Pausar partida">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+            </button>
+
+            <div class="hud-center">
+              <div class="score-display" id="hud-score">0</div>
+              <div class="progress-track">
+                <div class="progress-fill" id="hud-progress-fill"></div>
+                <div class="milestone m1" id="ms-1" title="1 Estrella">★</div>
+                <div class="milestone m2" id="ms-2" title="2 Estrellas">★</div>
+                <div class="milestone m3" id="ms-3" title="3 Estrellas">★</div>
+                <div class="milestone m4" id="ms-4" title="Corona">👑</div>
+              </div>
+            </div>
+
+            <div class="hud-right">
+              <div id="hud-lives" class="lives-pill" title="Vidas restantes"></div>
+              <span id="hud-time" class="hud-time mono">0:00</span>
+            </div>
+          </div>
+
+          <!-- Canvas Container -->
+          <div class="highway-wrap" id="highway-wrap">
+            <canvas id="game-canvas" tabindex="0"></canvas>
+
+            <!-- Loading / Buffering Overlay -->
+            <div id="game-loading" class="stage-overlay hidden">
+              <div class="spinner"></div>
+              <p id="game-loading-text">Preparando pista...</p>
+              <button id="btn-cancel-loading" class="btn btn-ghost btn-sm" type="button">Volver</button>
+            </div>
+
+            <!-- Resume Countdown Overlay -->
+            <div id="game-countdown" class="stage-overlay countdown-overlay hidden">
+              <span id="countdown-number" class="countdown-number">3</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="game-side-panel game-side-right">
+          <div class="side-card">
+            <span class="side-eyebrow">CONTROLES EN VIVO</span>
+            <div class="key-legend">
+              <div class="key-chip"><kbd id="legend-k0">D</kbd><span>Carril 1</span></div>
+              <div class="key-chip"><kbd id="legend-k1">F</kbd><span>Carril 2</span></div>
+              <div class="key-chip"><kbd id="legend-k2">J</kbd><span>Carril 3</span></div>
+              <div class="key-chip"><kbd id="legend-k3">K</kbd><span>Carril 4</span></div>
+            </div>
+            <p class="side-tip">Con ratón o táctil puedes pulsar directo encima de cada ficha negra en cualquier altura. Mantén presionadas las fichas largas hasta el final.</p>
+          </div>
+
+          <div class="side-card">
+            <span class="side-eyebrow">AJUSTE RÁPIDO DE AUDIO</span>
+            <label class="slider-field">
+              <span>Volumen música <strong id="live-music-vol-val" class="mono">85%</strong></span>
+              <input id="live-music-vol" type="range" min="0" max="100" value="85" />
+            </label>
+            <label class="slider-field">
+              <span>Sonido de toque <strong id="live-sfx-vol-val" class="mono">60%</strong></span>
+              <input id="live-sfx-vol" type="range" min="0" max="100" value="60" />
+            </label>
+            <label class="slider-field">
+              <span>Sincronización <strong id="live-offset-val" class="mono">0 ms</strong></span>
+              <input id="live-offset" type="range" min="-250" max="250" step="5" value="0" />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pause Modal -->
+      <div id="modal-pause" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <div class="modal-card modal-compact">
+          <h2 id="pause-title">Partida en pausa</h2>
+          <p id="pause-subtitle" class="modal-sub">Tómate un respiro o ajusta la sincronización.</p>
+          <div class="pause-controls">
+            <label class="slider-field">
+              <span>Compensación de audio (Sync Offset) <strong id="pause-offset-val" class="mono">0 ms</strong></span>
+              <input id="pause-offset" type="range" min="-250" max="250" step="5" value="0" />
+            </label>
+          </div>
+          <div class="modal-actions-stack">
+            <button id="btn-resume" class="btn btn-primary" type="button">Continuar</button>
+            <button id="btn-restart" class="btn btn-secondary" type="button">Reiniciar canción</button>
+            <button id="btn-exit-game" class="btn btn-ghost" type="button">Salir a la biblioteca</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Results Modal -->
+      <div id="modal-results" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="results-heading">
+        <div class="modal-card modal-results">
+          <div id="results-badge" class="results-status-badge">¡CANCIÓN COMPLETADA!</div>
+          <h2 id="results-heading">Para Elisa</h2>
+          <p id="results-meta" class="modal-sub">Modo Medio • 126 BPM</p>
+
+          <div class="results-awards" id="results-awards" aria-label="Estrellas y coronas obtenidas">
+            <span class="award-star">★</span>
+            <span class="award-star">★</span>
+            <span class="award-star">★</span>
+            <span class="award-crown">👑</span>
+          </div>
+
+          <div class="results-score-hero">
+            <span class="label">PUNTUACIÓN FINAL</span>
+            <div class="score-value mono" id="res-score">0</div>
+            <span id="res-new-record" class="new-record-pill hidden">¡NUEVO RÉCORD!</span>
+          </div>
+
+          <div class="results-grid">
+            <div class="res-stat"><span>Precisión</span><strong id="res-accuracy" class="mono">0%</strong></div>
+            <div class="res-stat"><span>Combo máx.</span><strong id="res-max-combo" class="mono">0</strong></div>
+            <div class="res-stat"><span>Progreso</span><strong id="res-progress" class="mono">0%</strong></div>
+            <div class="res-stat"><span>Perfectos</span><strong id="res-perfect" class="mono">0</strong></div>
+            <div class="res-stat"><span>Geniales</span><strong id="res-great" class="mono">0</strong></div>
+            <div class="res-stat"><span>Fallos</span><strong id="res-miss" class="mono">0</strong></div>
+          </div>
+
+          <div class="results-actions">
+            <button id="btn-res-retry" class="btn btn-primary" type="button">Jugar de nuevo</button>
+            <button id="btn-res-next-diff" class="btn btn-secondary" type="button">Subir dificultad</button>
+            <button id="btn-res-library" class="btn btn-ghost" type="button">Biblioteca</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== MODAL: ADD SONG (YOUTUBE & LOCAL) ==================== -->
+    <div id="modal-add-song" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="add-song-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-header">
+          <div>
+            <h2 id="add-song-title">Añadir canción</h2>
+            <p class="modal-sub">Genera automáticamente los 4 modos (Fácil, Medio, Difícil y Extremo)</p>
+          </div>
+          <button id="btn-close-add" class="btn-icon" type="button" aria-label="Cerrar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div class="modal-tabs" role="tablist">
+          <button id="tab-add-youtube" class="modal-tab active" data-tab="youtube" role="tab" aria-selected="true" type="button">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/></svg>
+            <span>Desde YouTube</span>
+          </button>
+          <button id="tab-add-local" class="modal-tab" data-tab="local" role="tab" aria-selected="false" type="button">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Archivo de audio local</span>
+          </button>
+        </div>
+
+        <!-- TAB 1: YOUTUBE -->
+        <div id="panel-add-youtube" class="modal-tab-panel active">
+          <div class="form-row">
+            <label for="yt-url-input">Buscar canción en YouTube o pegar enlace</label>
+            <div class="input-with-btn">
+              <input id="yt-url-input" type="text" placeholder="Ej: Daft Punk Get Lucky, Rosalía... o pega una URL de YouTube" autocomplete="off" />
+              <button id="btn-yt-load" class="btn btn-primary" type="button">Buscar</button>
+            </div>
+            <span class="field-hint">Escribe el nombre de la canción para buscar en YouTube directamente o pega un enlace / ID.</span>
+          </div>
+
+          <div id="yt-error" class="alert-error hidden"></div>
+
+          <div id="yt-search-loading" class="analyzing-box hidden">
+            <div class="spinner"></div>
+            <div>
+              <strong>Buscando en YouTube...</strong>
+              <p class="field-hint">Obteniendo resultados reproducibles y duraciones</p>
+            </div>
+          </div>
+
+          <div id="yt-search-results" class="yt-search-results hidden"></div>
+
+          <div id="yt-preview-section" class="yt-preview-section hidden">
+            <div class="yt-preview-grid">
+              <div class="yt-preview-embed-wrap">
+                <div id="yt-preview-player"></div>
+              </div>
+              <div class="yt-meta-fields">
+                <div class="form-row">
+                  <label for="yt-title-input">Título de la canción</label>
+                  <input id="yt-title-input" type="text" placeholder="Nombre de la canción" />
+                </div>
+                <div class="form-row">
+                  <label for="yt-artist-input">Artista / Canal</label>
+                  <input id="yt-artist-input" type="text" placeholder="Artista" />
+                </div>
+
+                <div id="yt-auto-sync-box" class="yt-auto-sync-box">
+                  <div class="yt-auto-sync-top">
+                    <div class="yt-auto-sync-title">
+                      <span id="yt-auto-sync-spinner" class="spinner spinner-xs hidden"></span>
+                      <strong id="yt-auto-sync-status">Sincronizando tempo automáticamente...</strong>
+                    </div>
+                    <span id="yt-auto-sync-badge" class="source-tag builtin">Auto</span>
+                  </div>
+                  <p id="yt-auto-sync-detail" class="field-hint">Detectando BPM real y duración de la canción sin necesidad de pulsar manualmente.</p>
+                </div>
+
+                <details id="yt-advanced-details" class="yt-advanced-box">
+                  <summary>Ajuste manual de BPM e inicio (opcional)</summary>
+                  <div class="yt-advanced-body">
+                    <div class="bpm-control-box">
+                      <div class="bpm-header">
+                        <label for="yt-bpm-input">Tempo (BPM) <strong id="yt-bpm-readout" class="mono">120 BPM</strong></label>
+                      </div>
+                      <input id="yt-bpm-input" type="range" min="65" max="195" value="120" />
+                      <div class="bpm-presets">
+                        <button type="button" class="chip-btn" data-bpm="92">92 Chill</button>
+                        <button type="button" class="chip-btn" data-bpm="110">110 Pop</button>
+                        <button type="button" class="chip-btn" data-bpm="128">128 Dance</button>
+                        <button type="button" class="chip-btn" data-bpm="145">145 Rápido</button>
+                        <button type="button" class="chip-btn" data-bpm="170">170 DnB</button>
+                      </div>
+                    </div>
+                    <div class="form-row-inline">
+                      <div class="form-row">
+                        <label for="yt-start-offset">Inicio (seg)</label>
+                        <div class="input-with-btn">
+                          <input id="yt-start-offset" type="number" min="0" max="600" step="0.1" value="0" />
+                          <button id="btn-yt-set-start" class="btn btn-secondary btn-sm" type="button" title="Usar el segundo actual del vídeo">Usar tiempo actual</button>
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <label for="yt-duration-display">Duración</label>
+                        <input id="yt-duration-display" type="text" readonly value="Auto" />
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <div class="modal-footer">
+              <button id="btn-yt-save-only" class="btn btn-secondary" type="button">Solo guardar</button>
+              <button id="btn-yt-save-play" class="btn btn-primary" type="button">Guardar y jugar</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: LOCAL AUDIO -->
+        <div id="panel-add-local" class="modal-tab-panel">
+          <div id="local-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Seleccionar o arrastrar archivo de audio">
+            <input id="local-file-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.webm" class="hidden" />
+            <div class="dropzone-icon">♫</div>
+            <h3>Arrastra tu canción aquí o haz clic para explorar</h3>
+            <p>Soporta MP3, WAV, OGG, M4A, FLAC — Análisis real de ritmo, bajos y melodía en tu navegador.</p>
+          </div>
+
+          <div id="local-analyzing" class="analyzing-box hidden">
+            <div class="spinner"></div>
+            <div>
+              <strong id="local-analyzing-title">Analizando espectro de audio...</strong>
+              <p id="local-analyzing-step" class="field-hint">Detectando picos rítmicos, BPM y notas sostenidas</p>
+            </div>
+          </div>
+
+          <div id="local-error" class="alert-error hidden"></div>
+
+          <div id="local-result-section" class="local-result-section hidden">
+            <canvas id="local-waveform" class="waveform-canvas" height="72"></canvas>
+
+            <div class="local-meta-grid">
+              <div class="form-row">
+                <label for="local-title-input">Título</label>
+                <input id="local-title-input" type="text" />
+              </div>
+              <div class="form-row">
+                <label for="local-artist-input">Artista</label>
+                <input id="local-artist-input" type="text" placeholder="Artista local" />
+              </div>
+            </div>
+
+            <div class="detected-summary">
+              <div class="detected-pill"><span>BPM detectado</span><strong id="local-det-bpm" class="mono">120</strong></div>
+              <div class="detected-pill"><span>Duración</span><strong id="local-det-dur" class="mono">0:00</strong></div>
+              <div class="detected-pill"><span>Fácil</span><strong id="local-cnt-easy" class="mono">0</strong></div>
+              <div class="detected-pill"><span>Medio</span><strong id="local-cnt-medium" class="mono">0</strong></div>
+              <div class="detected-pill"><span>Difícil</span><strong id="local-cnt-hard" class="mono">0</strong></div>
+              <div class="detected-pill"><span>Extremo</span><strong id="local-cnt-extreme" class="mono">0</strong></div>
+            </div>
+
+            <div class="modal-footer">
+              <button id="btn-local-rechoose" class="btn btn-ghost" type="button">Elegir otro archivo</button>
+              <button id="btn-local-save" class="btn btn-primary" type="button">Guardar en biblioteca (4 modos)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: SETTINGS ==================== -->
+    <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-card modal-compact">
+        <div class="modal-header">
+          <h2 id="settings-title">Ajustes y controles</h2>
+          <button id="btn-close-settings" class="btn-icon" type="button" aria-label="Cerrar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div class="settings-body">
+          <div class="section-block">
+            <div class="section-label"><span>Teclas de los 4 carriles</span></div>
+            <div class="keybind-row" id="keybind-row">
+              <button class="keybind-btn" data-lane="0" type="button"><span>Carril 1</span><kbd>D</kbd></button>
+              <button class="keybind-btn" data-lane="1" type="button"><span>Carril 2</span><kbd>F</kbd></button>
+              <button class="keybind-btn" data-lane="2" type="button"><span>Carril 3</span><kbd>J</kbd></button>
+              <button class="keybind-btn" data-lane="3" type="button"><span>Carril 4</span><kbd>K</kbd></button>
+            </div>
+            <span id="keybind-hint" class="field-hint">Haz clic en un carril y pulsa cualquier tecla para cambiarlo.</span>
+          </div>
+
+          <label class="slider-field">
+            <span>Volumen de música <strong id="set-music-vol-val" class="mono">85%</strong></span>
+            <input id="set-music-vol" type="range" min="0" max="100" value="85" />
+          </label>
+          <label class="slider-field">
+            <span>Volumen de efecto al tocar <strong id="set-sfx-vol-val" class="mono">60%</strong></span>
+            <input id="set-sfx-vol" type="range" min="0" max="100" value="60" />
+          </label>
+          <label class="slider-field">
+            <span>Compensación de sincronización <strong id="set-offset-val" class="mono">0 ms</strong></span>
+            <input id="set-offset" type="range" min="-250" max="250" step="5" value="0" />
+          </label>
+          <label class="toggle-field">
+            <input id="set-show-keylabels" type="checkbox" checked />
+            <span>Mostrar letras de teclado en los carriles</span>
+          </label>
+          <div class="section-block backup-settings-box">
+            <div class="section-label"><span>Copia de seguridad de biblioteca</span></div>
+            <p class="field-hint">Exporta un archivo <code>.json</code> con todas tus canciones guardadas (YouTube y locales) y tus récords para importarlo en otro ordenador o navegador.</p>
+            <div class="backup-settings-btns">
+              <button id="btn-settings-export" class="btn btn-secondary btn-sm" type="button">Exportar canciones</button>
+              <button id="btn-settings-import" class="btn btn-primary btn-sm" type="button">Importar archivo</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="btn-reset-keys" class="btn btn-ghost" type="button">Restaurar D F J K</button>
+          <button id="btn-save-settings" class="btn btn-primary" type="button">Listo</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: THEMES ==================== -->
+    <div id="modal-themes" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="themes-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-header">
+          <div>
+            <h2 id="themes-title">Temas de la aplicación</h2>
+            <p class="modal-sub">Cambia la apariencia completa de la biblioteca y el escenario de juego al instante.</p>
+          </div>
+          <button id="btn-close-themes" class="btn-icon" type="button" aria-label="Cerrar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div id="theme-grid" class="theme-grid">
+          <!-- Populated by app.js -->
+        </div>
+
+        <div class="modal-footer">
+          <button id="btn-done-themes" class="btn btn-primary" type="button">Listo</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <!-- YouTube IFrame Player API -->
+  <script src="https://www.youtube.com/iframe_api" async></script>
+  <script defer src="bundle.js"></script>
+</body>
+</html>
