@@ -2,7 +2,7 @@
 // Extracts multi-band onset strength, BPM via autocorrelation, spectral brightness for lane contouring,
 // sustained energy for long hold tiles, and generates 4 balanced difficulty beatmaps.
 
-import { sanitizeChartPlayability } from './storage.js';
+import { sanitizeChartPlayability, buildSlidePath } from './storage.js';
 
 async function decodeArrayBufferToMono(arrayBuffer) {
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -334,16 +334,31 @@ function generateDifficultyChart(diff, data) {
     const threshold = Math.max(cfg.absMin, localMean * cfg.mult * energyMod);
     if (cur < threshold) continue;
 
-    // Soft beat-grid quantization (70% pull if within 42ms of nearest subdivision)
+    // Beat-alignment priority score & soft beat-grid pull (0.055s window, 0.85 pull)
+    const beatK = Math.round((rawT - beatPhase) / spb);
+    const beatDist = Math.abs(rawT - (beatPhase + beatK * spb));
+    const halfStep = spb * 0.5;
+    const halfK = Math.round((rawT - beatPhase) / halfStep);
+    const halfDist = Math.abs(rawT - (beatPhase + halfK * halfStep));
+    const beatBoost = beatDist <= 0.055 ? 1.45 : halfDist <= 0.050 ? 1.20 : 1.0;
+    const bassNorm = bassOnset[f] / maxBass;
+    const priorityScore = (cur + bassNorm * 0.35) * beatBoost;
+
     const kGrid = Math.round((rawT - beatPhase) / gridStep);
     const gridT = beatPhase + kGrid * gridStep;
     const deltaGrid = gridT - rawT;
     let snappedT = rawT;
-    if (Math.abs(deltaGrid) <= 0.042 && gridT >= 0.30 && gridT <= duration - 0.6) {
-      snappedT = rawT + deltaGrid * 0.7;
+    if (Math.abs(deltaGrid) <= 0.055 && gridT >= 0.30 && gridT <= duration - 0.6) {
+      snappedT = rawT + deltaGrid * 0.85;
     }
 
-    if (snappedT - lastPeakTime < cfg.minGap) continue;
+    if (snappedT - lastPeakTime < cfg.minGap) {
+      if (peaks.length > 0 && priorityScore > peaks[peaks.length - 1].score * 1.12) {
+        peaks.pop();
+      } else {
+        continue;
+      }
+    }
 
     // Check sustained energy after peak for natural hold notes
     let sustainFrames = 0;
@@ -359,7 +374,8 @@ function generateDifficultyChart(diff, data) {
     peaks.push({
       time: Number(snappedT.toFixed(3)),
       strength: cur,
-      bass: bassOnset[f] / maxBass,
+      score: priorityScore,
+      bass: bassNorm,
       brightness: tilt[f],
       energy: sectionEnergy[f],
       sustainSec,
@@ -391,6 +407,7 @@ function generateDifficultyChart(diff, data) {
   const notes = [];
   let prevLane = 1;
   let prevBright = 0.5;
+  let lastSlideTime = -10;
   const laneBusyUntil = [-1, -1, -1, -1];
 
   for (let i = 0; i < peaks.length; i++) {
@@ -431,15 +448,30 @@ function generateDifficultyChart(diff, data) {
       if (holdDur < 0.26) holdDur = 0;
     }
 
+    let slidePath = null;
+    if (holdDur >= 0.58 && p.energy >= 0.50 && p.time >= 4.0 && p.time - lastSlideTime >= 8.5) {
+      const kind = diff === 'easy' ? 'diag' : (i % 2 === 0 ? 'diag' : 'zigzag');
+      const dir = p.brightness >= prevBright ? 1 : -1;
+      slidePath = buildSlidePath(lane, kind, dir);
+      lastSlideTime = p.time;
+    }
+
     const tile = {
       time: p.time,
       lane,
       duration: holdDur,
       isChord: false,
+      ...(slidePath ? { slidePath } : {}),
     };
     notes.push(tile);
-    laneBusyUntil[lane] = p.time + holdDur;
-    prevLane = lane;
+    if (slidePath) {
+      const endUntil = p.time + holdDur + 0.14;
+      for (let l = 0; l < 4; l++) laneBusyUntil[l] = Math.max(laneBusyUntil[l], endUntil);
+      prevLane = slidePath[slidePath.length - 1].lane;
+    } else {
+      laneBusyUntil[lane] = p.time + holdDur;
+      prevLane = lane;
+    }
     prevBright = prevBright * 0.5 + p.brightness * 0.5;
 
     // Add simultaneous double-chord tile on strong bass drops during energetic sections

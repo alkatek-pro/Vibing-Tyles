@@ -1,7 +1,7 @@
 // YouTube URL parsing, oEmbed metadata lookup, direct search, automatic BPM detection,
 // IFrame Player API wrapper, and musical phrase-structured 4-difficulty chart generator.
 
-import { sanitizeChartPlayability } from './storage.js';
+import { sanitizeChartPlayability, buildSlidePath } from './storage.js';
 import { detectBpmFromAudioArrayBuffer } from './audio-analyzer.js';
 
 export function getApiBaseUrl() {
@@ -151,6 +151,15 @@ export async function searchYouTubeVideos(query, { signal } = {}) {
   throw lastError || new Error('No se pudo buscar en YouTube.');
 }
 
+function normalizeBpmForTitle(bpm, title = '', artist = '') {
+  let val = Number(bpm) || 120;
+  const t = `${title} ${artist}`.toLowerCase();
+  const isFastGenre = /dnb|drum\s*&?\s*bass|nightcore|speed\s*up|sped\s*up|hardstyle|phonk|happy\s*hardcore|metal|eurobeat/i.test(t);
+  while (val > 0 && val < 74) val *= 2;
+  while (val > 168 && !isFastGenre) val = Math.round(val / 2);
+  return Math.max(65, Math.min(195, Math.round(val)));
+}
+
 export async function autoDetectYouTubeBpm({ title = '', artist = '' } = {}) {
   const fallbackBpm = guessBpmFromTitle(title, artist);
   const apiBase = getApiBaseUrl();
@@ -167,9 +176,9 @@ export async function autoDetectYouTubeBpm({ title = '', artist = '' } = {}) {
       ? `${data.matchedArtist ? `${data.matchedArtist} — ` : ''}${data.matchedTitle}`
       : '';
 
-    if (typeof data.bpm === 'number' && data.bpm >= 65 && data.bpm <= 195) {
+    if (typeof data.bpm === 'number' && data.bpm >= 45 && data.bpm <= 240) {
       return {
-        bpm: Math.round(data.bpm),
+        bpm: normalizeBpmForTitle(data.bpm, title, artist),
         beatOffset: 0,
         source: 'studio',
         detail: matchDetail,
@@ -181,10 +190,10 @@ export async function autoDetectYouTubeBpm({ title = '', artist = '' } = {}) {
       if (audioRes.ok) {
         const buf = await audioRes.arrayBuffer();
         const dsp = await detectBpmFromAudioArrayBuffer(buf);
-        const clamped = Math.max(65, Math.min(195, Math.round(dsp.bpm || fallbackBpm)));
+        const clamped = normalizeBpmForTitle(dsp.bpm || fallbackBpm, title, artist);
         return {
           bpm: clamped,
-          beatOffset: 0,
+          beatOffset: dsp.beatPhase || 0,
           source: 'audio-dsp',
           detail: matchDetail,
         };
@@ -514,52 +523,52 @@ export function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, star
   const k0 = Math.ceil((minFirstBeat - beatPhase - 1e-6) / spb);
   const firstBeatSec = beatPhase + Math.max(0, k0) * spb;
 
-  // Multi-motif 4-beat phrase bank: [beatOffset, holdBeats, allowChord]
+  // Beat-locked 4-beat phrase bank: [beatOffset, holdBeats, allowChord]
   const phraseBank = {
     easy: {
       0: [
-        [ [0, 0.9], [2, 0] ],
-        [ [0, 0], [1.5, 0.8], [3, 0] ],
-        [ [0, 1.2], [2, 0.8] ],
+        [ [0, 1.0], [2, 1.0] ],
+        [ [0, 0], [1, 0], [2, 1.0] ],
+        [ [0, 1.2], [2, 0], [3, 0] ],
       ],
       1: [
-        [ [0, 0], [1, 0], [2, 0.8], [3.5, 0] ],
-        [ [0, 0], [1, 0], [2, 0], [3, 0.7] ],
-        [ [0, 0.7], [1.5, 0], [2.5, 0], [3.5, 0] ],
+        [ [0, 0], [1, 0], [2, 0], [3, 0] ],
+        [ [0, 0.9], [1.5, 0], [2, 0], [3, 0] ],
+        [ [0, 0], [1, 0], [2, 0.9], [3.5, 0] ],
       ],
       2: [
         [ [0, 0], [1, 0], [2, 0], [3, 0] ],
-        [ [0, 0], [1, 0], [2, 0.65], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.5, 0], [1.5, 0], [2, 0], [3, 0] ],
+        [ [0, 0], [1, 0], [2, 0], [2.5, 0], [3, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0], [2, 0], [3, 0] ],
       ],
     },
     medium: {
       0: [
-        [ [0, 0.8], [1.5, 0], [2.5, 0], [3.5, 0] ],
-        [ [0, 0], [1, 0.75], [2.5, 0], [3, 0] ],
-        [ [0, 0.9], [1.5, 0], [2, 0], [3, 0.7] ],
+        [ [0, 0.9], [1, 0], [2, 0.9], [3, 0] ],
+        [ [0, 0], [1, 0.85], [2, 0], [3, 0] ],
+        [ [0, 0.9], [1.5, 0], [2, 0], [3, 0.8] ],
       ],
       1: [
-        [ [0, 0], [0.5, 0], [1.5, 0], [2, 0.7], [3, 0], [3.5, 0] ],
-        [ [0, 0, true], [1, 0], [1.5, 0], [2.5, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.75, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3.25, 0] ],
+        [ [0, 0, true], [1, 0], [1.5, 0], [2, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0], [2, 0.85], [3, 0], [3.5, 0] ],
+        [ [0, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0] ],
       ],
       2: [
-        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0], [2.5, 0], [3, 0.65], [3.75, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0], [2.5, 0], [3, 0.75] ],
         [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.5, 0], [1, 0, true], [1.5, 0], [2, 0], [2.5, 0], [3, 0], [3.5, 0], [3.75, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0, true], [1.5, 0], [2, 0], [2.5, 0], [3, 0], [3.5, 0] ],
       ],
     },
     hard: {
       0: [
-        [ [0, 0.7], [1, 0], [1.5, 0], [2, 0], [2.5, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.75, 0], [1.5, 0], [2, 0.65], [3, 0], [3.5, 0] ],
-        [ [0, 0, true], [0.5, 0], [1.5, 0], [2, 0], [2.5, 0.6], [3.5, 0] ],
+        [ [0, 0.8], [1, 0], [1.5, 0], [2, 0], [2.5, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0], [1, 0], [1.5, 0], [2, 0.75], [3, 0], [3.5, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [2, 0], [2.5, 0.7], [3.5, 0] ],
       ],
       1: [
-        [ [0, 0, true], [0.5, 0], [1, 0], [1.25, 0], [1.5, 0], [2, 0.55], [2.75, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.5, 0], [1, 0, true], [1.25, 0], [1.5, 0], [2, 0], [2.25, 0], [2.5, 0], [3, 0.55], [3.75, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0.65], [3, 0], [3.5, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0, true], [1.5, 0], [2, 0], [2.5, 0], [3, 0.6], [3.5, 0] ],
       ],
       2: [
         [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [2.75, 0], [3, 0], [3.25, 0], [3.5, 0] ],
@@ -569,14 +578,14 @@ export function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, star
     },
     extreme: {
       0: [
-        [ [0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0.55], [2.75, 0], [3, 0], [3.25, 0], [3.5, 0], [3.75, 0] ],
-        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [2, 0], [2.25, 0], [2.5, 0.5], [3.25, 0], [3.5, 0] ],
-        [ [0, 0], [0.25, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [2.75, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0.6], [2.75, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0], [2.5, 0.55], [3, 0], [3.5, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
       ],
       1: [
-        [ [0, 0, true], [0.25, 0], [0.5, 0], [1, 0], [1.25, 0], [1.5, 0], [1.75, 0], [2, 0, true], [2.5, 0], [2.75, 0], [3, 0], [3.25, 0], [3.5, 0] ],
-        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.25, 0], [1.5, 0, true], [2, 0], [2.25, 0], [2.5, 0], [2.75, 0], [3, 0], [3.5, 0], [3.75, 0] ],
-        [ [0, 0, true], [0.25, 0], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [1.75, 0], [2, 0, true], [2.25, 0], [2.5, 0], [3, 0], [3.25, 0], [3.5, 0], [3.75, 0] ],
+        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.25, 0], [1.5, 0, true], [2, 0], [2.5, 0], [3, 0], [3.5, 0], [3.75, 0] ],
+        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [1.75, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
       ],
       2: [
         [
@@ -656,6 +665,7 @@ export function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, star
     };
 
     let lastTime = -1;
+    let lastSlideBar = -10;
     for (let bar = 0; bar * 4 < totalBeats; bar++) {
       // Determine section energy across the song arc
       const progress = (bar * 4) / Math.max(1, totalBeats);
@@ -665,6 +675,42 @@ export function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, star
       else if (bar % 8 === 7) energy = 2; // Pre-chorus build
 
       if (bar % 4 === 0 && rng() < 0.55) motifDir *= -1;
+
+      // Exclusive climax/bridge diagonal or zig-zag spotlight ribbon
+      const wantsSlider =
+        bar >= 3 &&
+        bar - lastSlideBar >= 6 &&
+        (energy === 2 || bar % 8 === 7) &&
+        (bar % 8 === 7 || rng() < 0.45);
+      const slideTime = Number((firstBeatSec + bar * 4 * spb).toFixed(3));
+      const slideDur = Number(Math.min(Math.max(0.75, (diff === 'easy' ? 2.0 : 2.5) * spb), 1.95).toFixed(3));
+
+      if (
+        wantsSlider &&
+        slideTime + slideDur < playableEnd - 0.6 &&
+        slideTime >= laneBusyUntil[prevLane] + 0.1
+      ) {
+        const kind =
+          diff === 'easy'
+            ? 'diag'
+            : diff === 'medium'
+              ? (bar % 2 === 0 ? 'diag' : 'zigzag')
+              : ['zigzag', 'wave', 'diag'][bar % 3];
+        const slidePath = buildSlidePath(prevLane, kind, motifDir);
+        notes.push({
+          time: slideTime,
+          lane: prevLane,
+          duration: slideDur,
+          isChord: false,
+          slidePath,
+        });
+        const endUntil = slideTime + slideDur + 0.16;
+        for (let l = 0; l < 4; l++) laneBusyUntil[l] = Math.max(laneBusyUntil[l], endUntil);
+        prevLane = slidePath[slidePath.length - 1].lane;
+        lastTime = slideTime + slideDur;
+        lastSlideBar = bar;
+        continue;
+      }
 
       const bank = phraseBank[diff][energy];
       // Phrase structure: A -> A' -> A -> Fill/Cadence (or seeded variation)
@@ -677,6 +723,10 @@ export function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, star
 
       for (let i = 0; i < pat.length; i++) {
         const [beatOff, holdBeats, allowChord] = pat[i];
+        // On hard/extreme, keep 16th subdivisions focused on phrase cadences & climax fills
+        if ((diff === 'hard' || diff === 'extreme') && (beatOff * 4) % 2 !== 0 && energy < 2 && barInPhrase !== 3) {
+          continue;
+        }
         const beatPos = bar * 4 + beatOff;
         const time = Number((firstBeatSec + beatPos * spb).toFixed(3));
         if (time >= playableEnd) break;

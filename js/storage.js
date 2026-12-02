@@ -646,8 +646,69 @@ export function formatKeyLabel(code) {
 }
 
 /**
+ * Build a Magic Tiles 3-style diagonal, zig-zag, or wave slider path across adjacent lanes.
+ */
+export function buildSlidePath(startLane, kind = 'diag', dir = 1) {
+  const lane = Math.max(0, Math.min(3, Math.round(Number(startLane) || 0)));
+  let d = dir >= 0 ? 1 : -1;
+  if (lane + d < 0 || lane + d > 3) d = -d;
+
+  if (kind === 'diag') {
+    if (lane + 2 * d >= 0 && lane + 2 * d <= 3) {
+      return [
+        { t: 0, lane },
+        { t: 0.5, lane: lane + d },
+        { t: 1, lane: lane + 2 * d },
+      ];
+    }
+    return [
+      { t: 0, lane },
+      { t: 1, lane: lane + d },
+    ];
+  }
+
+  if (kind === 'wave') {
+    if (lane + 2 * d >= 0 && lane + 2 * d <= 3) {
+      return [
+        { t: 0, lane },
+        { t: 0.34, lane: lane + d },
+        { t: 0.68, lane: lane + 2 * d },
+        { t: 1, lane: lane + d },
+      ];
+    }
+    return [
+      { t: 0, lane },
+      { t: 0.5, lane: lane + d },
+      { t: 1, lane },
+    ];
+  }
+
+  // Default 'zigzag'
+  return [
+    { t: 0, lane },
+    { t: 0.5, lane: lane + d },
+    { t: 1, lane },
+  ];
+}
+
+function normalizeSlidePath(rawPath, startLane, duration) {
+  if (!Array.isArray(rawPath) || rawPath.length < 2 || duration < 0.45) return null;
+  const pts = rawPath
+    .map((wp) => ({
+      t: Math.max(0, Math.min(1, Number(wp?.t) || 0)),
+      lane: Math.max(0, Math.min(3, Math.round(Number(wp?.lane) || 0))),
+    }))
+    .sort((a, b) => a.t - b.t);
+  pts[0].t = 0;
+  pts[0].lane = startLane;
+  pts[pts.length - 1].t = 1;
+  return pts;
+}
+
+/**
  * Sanitize any chart so tiles never visually overlap, chords have extra breathing room,
- * same-lane notes keep safe spacing, and hold tiles finish cleanly before the next incoming note.
+ * same-lane notes keep safe spacing, hold tiles finish cleanly, and exclusive slide ribbons
+ * have full spotlight clearance across lanes.
  */
 export function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
   if (!Array.isArray(rawNotes) || rawNotes.length === 0) return [];
@@ -661,14 +722,19 @@ export function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
 
   const sorted = rawNotes
     .filter((n) => n && Number.isFinite(Number(n.time)))
-    .map((n) => ({
-      time: Math.max(0, Number(Number(n.time).toFixed(3))),
-      lane: Math.max(0, Math.min(3, Math.floor(Number(n.lane) || 0))),
-      duration: n.duration && Number(n.duration) >= 0.24 ? Number(Number(n.duration).toFixed(3)) : 0,
-      midi: n.midi || null,
-      isChord: Boolean(n.isChord),
-      isStart: Boolean(n.isStart),
-    }))
+    .map((n) => {
+      const lane = Math.max(0, Math.min(3, Math.floor(Number(n.lane) || 0)));
+      const duration = n.duration && Number(n.duration) >= 0.24 ? Number(Number(n.duration).toFixed(3)) : 0;
+      return {
+        time: Math.max(0, Number(Number(n.time).toFixed(3))),
+        lane,
+        duration,
+        midi: n.midi || null,
+        isChord: Boolean(n.isChord),
+        isStart: Boolean(n.isStart),
+        slidePath: normalizeSlidePath(n.slidePath, lane, duration),
+      };
+    })
     .sort((a, b) => a.time - b.time || a.lane - b.lane);
 
   if (sorted.length === 0) return [];
@@ -677,7 +743,7 @@ export function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
   const rawGroups = [];
   let idxStart = 0;
   if (sorted[0].isStart) {
-    rawGroups.push([{ ...sorted[0], duration: 0, isChord: false }]);
+    rawGroups.push([{ ...sorted[0], duration: 0, isChord: false, slidePath: null }]);
     idxStart = 1;
   }
 
@@ -695,6 +761,7 @@ export function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
   const laneBusyUntil = [-1, -1, -1, -1];
   let prevGroupTime = -Infinity;
   let prevGroupWasChord = false;
+  let activeSlideUntil = -Infinity;
   const holdTail = Math.max(rules.sameLaneGap * 0.7, 0.14);
 
   for (let gIdx = 0; gIdx < rawGroups.length; gIdx++) {
@@ -702,6 +769,7 @@ export function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
     const groupTime = rawGroup[0].time;
 
     if (gIdx > 0) {
+      if (groupTime < activeSlideUntil - 1e-6) continue;
       const requiredGap = prevGroupWasChord ? rules.minGlobalGap * 1.35 : rules.minGlobalGap;
       if (groupTime - prevGroupTime < requiredGap - 1e-6) {
         continue;
@@ -719,6 +787,30 @@ export function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
     const candidates = [...byLane.values()]
       .sort((a, b) => a.lane - b.lane)
       .slice(0, gIdx === 0 && rawGroup[0].isStart ? 1 : rules.maxChord);
+
+    const slideCand = !(gIdx === 0 && rawGroup[0].isStart)
+      ? candidates.find((c) => Array.isArray(c.slidePath))
+      : null;
+
+    if (slideCand && groupTime >= laneBusyUntil[slideCand.lane] - 1e-6) {
+      const slideNote = {
+        time: groupTime,
+        lane: slideCand.lane,
+        duration: slideCand.duration,
+        midi: slideCand.midi,
+        isChord: false,
+        isStart: false,
+        slidePath: slideCand.slidePath,
+      };
+      keptGroups.push({ time: groupTime, notes: [slideNote] });
+      prevGroupTime = groupTime;
+      prevGroupWasChord = false;
+      activeSlideUntil = groupTime + slideNote.duration + Math.max(holdTail, 0.16);
+      for (let l = 0; l < 4; l++) {
+        laneBusyUntil[l] = Math.max(laneBusyUntil[l], activeSlideUntil);
+      }
+      continue;
+    }
 
     const keptNotes = [];
     const usedLanes = new Set();
@@ -745,6 +837,7 @@ export function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
         midi: cand.midi,
         isChord: false,
         isStart: false,
+        slidePath: null,
       });
     }
 
@@ -772,6 +865,9 @@ export function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
         const trimmed = Math.floor((nextTime - n.time - 0.10) * 1000) / 1000;
         n.duration = trimmed >= 0.24 ? trimmed : 0;
       }
+      if (n.slidePath && n.duration < 0.48) {
+        n.slidePath = null;
+      }
     }
   }
 
@@ -780,8 +876,16 @@ export function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
   for (const g of keptGroups) {
     const isChord = g.notes.length > 1;
     for (const n of g.notes) {
-      n.isChord = isChord;
-      result.push(n);
+      const out = {
+        time: n.time,
+        lane: n.lane,
+        duration: n.duration,
+        midi: n.midi,
+        isChord,
+        isStart: false,
+      };
+      if (n.slidePath) out.slidePath = n.slidePath;
+      result.push(out);
     }
   }
   for (let i = 0; i < result.length; i++) {

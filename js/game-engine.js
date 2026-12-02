@@ -58,6 +58,7 @@ export class GameEngine {
     this.laneMissY = [0, 0, 0, 0]; // vertical center for red wrong-tile flash
     this.activeHolds = [null, null, null, null];
     this.pointerToLane = new Map();
+    this.pointerPositions = new Map();
 
     // Scoring & feedback
     this.score = 0;
@@ -99,14 +100,27 @@ export class GameEngine {
     this._onKeyDown = (e) => this.handleKeyDown(e);
     this._onKeyUp = (e) => this.handleKeyUp(e);
     this._onPointerDown = (e) => this.handlePointerDown(e);
+    this._onPointerMove = (e) => this.handlePointerMove(e);
     this._onPointerUp = (e) => this.handlePointerUp(e);
 
     window.addEventListener('resize', this._onResize);
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
     this.canvas.addEventListener('pointerdown', this._onPointerDown);
+    window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
     window.addEventListener('pointercancel', this._onPointerUp);
+  }
+
+  destroy() {
+    this.stop();
+    window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('keyup', this._onKeyUp);
+    this.canvas?.removeEventListener('pointerdown', this._onPointerDown);
+    window.removeEventListener('pointermove', this._onPointerMove);
+    window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
   }
 
   resize() {
@@ -164,6 +178,7 @@ export class GameEngine {
       duration: n.duration || 0,
       midi: n.midi || null,
       isChord: Boolean(n.isChord),
+      slidePath: Array.isArray(n.slidePath) ? n.slidePath.map((wp) => ({ ...wp })) : null,
       isStart: idx === 0,
       state: 'pending', // 'pending' | 'holding' | 'hit' | 'missed'
       holdProgress: 0,
@@ -657,6 +672,7 @@ export class GameEngine {
     this.hitTileFlashes = [];
     this.laneMissY = [0, 0, 0, 0];
     this.pointerToLane.clear();
+    this.pointerPositions.clear();
   }
 
   // ==================== INPUT HANDLING ====================
@@ -714,14 +730,78 @@ export class GameEngine {
     const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * this.height;
     const lane = Math.max(0, Math.min(LANE_COUNT - 1, Math.floor((x / this.width) * LANE_COUNT)));
     this.pointerToLane.set(e.pointerId, lane);
+    this.pointerPositions.set(e.pointerId, { lane, x, y });
     this._pressLane(lane, { isPointer: true, pointerY: y });
   }
 
+  handlePointerMove(e) {
+    if (this.state !== 'playing') return;
+    if (!this.pointerToLane.has(e.pointerId)) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * this.width;
+    const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * this.height;
+    const newLane = Math.max(0, Math.min(LANE_COUNT - 1, Math.floor((x / this.width) * LANE_COUNT)));
+    const oldLane = this.pointerToLane.get(e.pointerId);
+    this.pointerPositions.set(e.pointerId, { lane: newLane, x, y });
+
+    if (newLane !== oldLane) {
+      const held = this.activeHolds[oldLane];
+      if (held && held.state === 'holding' && Array.isArray(held.slidePath)) {
+        this.activeHolds[oldLane] = null;
+        this.activeHolds[newLane] = held;
+        this.lanePressed[oldLane] = false;
+        this.lanePressed[newLane] = true;
+        this.laneFlash[newLane] = 0.75;
+        this.pointerToLane.set(e.pointerId, newLane);
+        this._spawnBurst(newLane, Math.max(24, Math.min(this.height - 24, y)), '#38bdf8', 5);
+      }
+    }
+  }
+
   handlePointerUp(e) {
+    this.pointerPositions.delete(e.pointerId);
     if (!this.pointerToLane.has(e.pointerId)) return;
     const lane = this.pointerToLane.get(e.pointerId);
     this.pointerToLane.delete(e.pointerId);
     this._releaseLane(lane);
+  }
+
+  _getSlideLaneAt(note, progress) {
+    const path = note?.slidePath;
+    if (!Array.isArray(path) || path.length < 2) return note?.lane || 0;
+    const t = Math.max(0, Math.min(1, Number(progress) || 0));
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = path[i];
+      const b = path[i + 1];
+      if (t <= b.t || i === path.length - 2) {
+        const span = Math.max(1e-5, b.t - a.t);
+        const local = Math.max(0, Math.min(1, (t - a.t) / span));
+        return a.lane + (b.lane - a.lane) * local;
+      }
+    }
+    return path[path.length - 1].lane;
+  }
+
+  _findActiveHoldForLaneTransfer(lane) {
+    for (let l = 0; l < LANE_COUNT; l++) {
+      const held = this.activeHolds[l];
+      if (!held || held.state !== 'holding' || !Array.isArray(held.slidePath)) continue;
+      const curFloat = this._getSlideLaneAt(held, held.holdProgress || 0);
+      const touchesLane = held.slidePath.some((wp) => wp.lane === lane);
+      if (touchesLane || Math.abs(curFloat - lane) <= 1.05) {
+        return { held, fromLane: l };
+      }
+    }
+    return null;
+  }
+
+  _transferActiveHold(fromLane, toLane, held, effectY) {
+    this.activeHolds[fromLane] = null;
+    this.activeHolds[toLane] = held;
+    this.laneFlash[toLane] = 0.85;
+    this.score += Math.round(25 * this.diffCfg.scoreMult);
+    this._spawnBurst(toLane, effectY, '#38bdf8', 7);
+    this._emitHud();
   }
 
   _pressLane(lane, opts = {}) {
@@ -819,6 +899,13 @@ export class GameEngine {
         }
       }
 
+      // Check if an active diagonal/zig-zag slider is passing through this lane
+      const pointerTransfer = this._findActiveHoldForLaneTransfer(lane);
+      if (pointerTransfer) {
+        this._transferActiveHold(pointerTransfer.fromLane, lane, pointerTransfer.held, opts.pointerY);
+        return;
+      }
+
       // Empty white lane click -> red flash at clicked position
       this.laneMissRect[lane] = 0.42;
       this.laneMissY[lane] = Math.max(
@@ -842,6 +929,14 @@ export class GameEngine {
         bounds: keyHit.bounds,
       });
     } else {
+      // Allow keyboard lane transfer along an active diagonal/zig-zag slider without penalty
+      const keyTransfer = this._findActiveHoldForLaneTransfer(lane);
+      if (keyTransfer) {
+        const b = this._getTileBounds(keyTransfer.held, judgeTime, metrics);
+        const curY = Math.max(24, Math.min(this.height - 24, b.bottomY - (keyTransfer.held.holdProgress || 0) * b.holdPx));
+        this._transferActiveHold(keyTransfer.fromLane, lane, keyTransfer.held, curY);
+        return;
+      }
       // Tapped an empty white lane! Authentic Magic Tiles 3 red tile penalty!
       this.laneMissRect[lane] = 0.42;
       this.laneMissY[lane] = metrics.hitY - metrics.tileBaseH * 0.26;
@@ -898,6 +993,25 @@ export class GameEngine {
     this.lanePressed[lane] = false;
     const held = this.activeHolds[lane];
     if (held && held.state === 'holding') {
+      // If a zig-zag/diagonal slider is active and another touched/pressed lane matches, hand off cleanly
+      if (Array.isArray(held.slidePath)) {
+        const curFloat = this._getSlideLaneAt(held, held.holdProgress || 0);
+        let handoff = -1;
+        for (let other = 0; other < LANE_COUNT; other++) {
+          if (other !== lane && this.lanePressed[other]) {
+            if (Math.abs(curFloat - other) <= 1.25 || held.slidePath.some((wp) => wp.lane === other)) {
+              handoff = other;
+              break;
+            }
+          }
+        }
+        if (handoff !== -1) {
+          this.activeHolds[lane] = null;
+          this.activeHolds[handoff] = held;
+          return;
+        }
+      }
+
       const offsetSec = (this.settings?.syncOffsetMs || 0) / 1000;
       const judgeTime = this.songTime + offsetSec;
       const b = this._getTileBounds(held, judgeTime);
@@ -1018,14 +1132,12 @@ export class GameEngine {
     }
   }
 
-  _spawnBurst(lane, y, color, count = 10) {
-    const laneW = this.width / LANE_COUNT;
-    const cx = (lane + 0.5) * laneW;
+  _spawnBurstAtX(cx, y, laneW, color, count = 10) {
     for (let i = 0; i < count; i++) {
-      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const ang = (Math.PI * 2 * i) / Math.max(1, count) + (Math.random() - 0.5) * 0.4;
       const spd = 90 + Math.random() * 210;
       this.particles.push({
-        x: cx + (Math.random() - 0.5) * laneW * 0.55,
+        x: cx + (Math.random() - 0.5) * laneW * 0.45,
         y: y + (Math.random() - 0.5) * 18,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd - 60,
@@ -1034,6 +1146,12 @@ export class GameEngine {
         color,
       });
     }
+  }
+
+  _spawnBurst(lane, y, color, count = 10) {
+    const laneW = this.width / LANE_COUNT;
+    const cx = (lane + 0.5) * laneW;
+    this._spawnBurstAtX(cx, y, laneW, color, count);
   }
 
   // ==================== MAIN UPDATE & RENDER LOOP ====================
@@ -1110,13 +1228,13 @@ export class GameEngine {
         if (Number.isFinite(ytNow) && Math.abs(ytNow - this.ytLastRawTime) > 0.002) {
           this.ytLastRawTime = ytNow;
           const drift = ytNow - (this.songTime + dt);
-          if (Math.abs(drift) > 0.45) {
+          if (Math.abs(drift) > 0.24) {
             this.songTime = Math.max(0, ytNow);
             stepDt = 0;
-          } else if (drift > 0.025) {
-            stepDt = dt + Math.min(drift * 0.3, 0.035);
-          } else if (drift < -0.025) {
-            stepDt = Math.max(0, dt + Math.max(drift * 0.3, -dt * 0.6));
+          } else if (drift > 0.014) {
+            stepDt = dt + Math.min(drift * 0.42, 0.045);
+          } else if (drift < -0.014) {
+            stepDt = Math.max(0, dt + Math.max(drift * 0.42, -dt * 0.65));
           }
         }
       }
@@ -1157,17 +1275,24 @@ export class GameEngine {
       this.score += Math.round(dt * 150 * this.diffCfg.scoreMult);
 
       const holdBounds = this._getTileBounds(held, judgeTime, metrics);
-      const anchorY = Math.max(24, Math.min(this.height - 24, holdBounds.bottomY - 26));
+      const laneW = this.width / LANE_COUNT;
+      const curLaneFloat = Array.isArray(held.slidePath)
+        ? this._getSlideLaneAt(held, prog)
+        : held.lane;
+      const curX = (curLaneFloat + 0.5) * laneW;
+      const anchorY = Array.isArray(held.slidePath)
+        ? Math.max(24, Math.min(this.height - 24, holdBounds.bottomY - prog * holdBounds.holdPx))
+        : Math.max(24, Math.min(this.height - 24, holdBounds.bottomY - 26));
 
       if (Math.random() < 0.45) {
-        this._spawnBurst(l, anchorY, '#38bdf8', 1);
+        this._spawnBurstAtX(curX, anchorY, laneW, '#38bdf8', 1);
       }
 
       if (prog >= 1) {
         held.state = 'hit';
         this.activeHolds[l] = null;
         this.score += Math.round(80 * this.diffCfg.scoreMult);
-        this._spawnBurst(l, anchorY, '#f59e0b', 10);
+        this._spawnBurstAtX(curX, anchorY, laneW, '#f59e0b', 10);
       }
     }
 
@@ -1469,6 +1594,12 @@ export class GameEngine {
 
       if (n.state === 'hit') continue;
 
+      // Exclusive Magic Tiles 3 diagonal / zig-zag slider ribbon
+      if (Array.isArray(n.slidePath) && n.slidePath.length >= 2) {
+        this._renderSlideTile(ctx, n, topY, bottomY, holdPx, laneW, theme, now);
+        continue;
+      }
+
       // Sculpted 3D Glossy Piano Tile
       const tGrad = ctx.createLinearGradient(x, topY, x + tw, bottomY);
       tGrad.addColorStop(0, theme.tileStops[0]);
@@ -1713,6 +1844,133 @@ export class GameEngine {
     if (this.state === 'playing' && this.ytStatusOverlay) {
       this._renderStatusBanner(ctx, w, h, this.ytStatusOverlay);
     }
+
+    ctx.restore();
+  }
+
+  _renderSlideTile(ctx, n, topY, bottomY, holdPx, laneW, theme, now) {
+    const startPad = 24;
+    const endPad = 22;
+    const travelPx = Math.max(20, holdPx - startPad - endPad);
+    const pts = n.slidePath.map((wp) => ({
+      x: (wp.lane + 0.5) * laneW,
+      y: bottomY - startPad - wp.t * travelPx,
+      t: wp.t,
+    }));
+
+    const tracePolyline = (points) => {
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].x, points[i].y);
+      }
+    };
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    // Outer luminous border ribbon
+    ctx.save();
+    ctx.shadowColor = `rgba(${theme.glowRgb}, 0.5)`;
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = theme.chordBorder;
+    ctx.lineWidth = laneW * 0.72;
+    tracePolyline(pts);
+    ctx.stroke();
+    ctx.restore();
+
+    // Rich inner ribbon body
+    const bodyGrad = ctx.createLinearGradient(0, bottomY, 0, topY);
+    bodyGrad.addColorStop(0, theme.tileStops[0]);
+    bodyGrad.addColorStop(0.5, theme.tileStops[1]);
+    bodyGrad.addColorStop(1, theme.tileStops[3]);
+    ctx.strokeStyle = bodyGrad;
+    ctx.lineWidth = laneW * 0.64;
+    tracePolyline(pts);
+    ctx.stroke();
+
+    // Inner bright rail track
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.lineWidth = 6;
+    tracePolyline(pts);
+    ctx.stroke();
+
+    // Intermediate corner diamond nodes
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i];
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = n.state === 'holding' && (n.holdProgress || 0) >= p.t ? '#fbbf24' : '#e0f2fe';
+      ctx.fillRect(-6, -6, 12, 12);
+      ctx.restore();
+    }
+
+    // Active progress fill along the diagonal/zig-zag path while holding
+    if (n.state === 'holding' && n.holdProgress > 0) {
+      const prog = Math.max(0, Math.min(1, n.holdProgress));
+      const partialPts = [{ x: pts[0].x, y: pts[0].y }];
+      let headPt = pts[0];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (prog >= b.t) {
+          partialPts.push({ x: b.x, y: b.y });
+          headPt = b;
+        } else {
+          const span = Math.max(1e-5, b.t - a.t);
+          const local = Math.max(0, Math.min(1, (prog - a.t) / span));
+          headPt = {
+            x: a.x + (b.x - a.x) * local,
+            y: a.y + (b.y - a.y) * local,
+          };
+          partialPts.push(headPt);
+          break;
+        }
+      }
+
+      const activeGrad = ctx.createLinearGradient(0, pts[0].y, 0, pts[pts.length - 1].y);
+      activeGrad.addColorStop(0, '#38bdf8');
+      activeGrad.addColorStop(0.6, '#22d3ee');
+      activeGrad.addColorStop(1, '#fbbf24');
+      ctx.strokeStyle = activeGrad;
+      ctx.lineWidth = laneW * 0.42;
+      tracePolyline(partialPts);
+      ctx.stroke();
+
+      // Bright comet orb at current position
+      ctx.save();
+      ctx.shadowColor = '#fbbf24';
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(headPt.x, headPt.y, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Pulsing start anchor disc + directional chevron pointing toward next waypoint
+    const p0 = pts[0];
+    const p1 = pts[1];
+    const pulseR = 16 + Math.sin(now * 0.008) * 2.5;
+    ctx.strokeStyle = n.state === 'holding' ? 'rgba(56, 189, 248, 0.78)' : 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(p0.x, p0.y, pulseR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(p0.x, p0.y, 13, 0, Math.PI * 2);
+    ctx.fillStyle = n.state === 'holding' ? '#38bdf8' : '#ffffff';
+    ctx.fill();
+
+    const dirChevron = p1.x >= p0.x ? '›' : '‹';
+    ctx.fillStyle = n.state === 'holding' ? '#ffffff' : theme.startBot;
+    ctx.font = '800 18px "Space Grotesk", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(dirChevron, p0.x, p0.y - 0.5);
 
     ctx.restore();
   }

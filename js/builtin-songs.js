@@ -1,6 +1,6 @@
 // Handcrafted built-in Magic Tiles 3 style songs with real MIDI melodies, backing tracks, and 4-difficulty chart builders
 
-import { sanitizeChartPlayability } from './storage.js';
+import { sanitizeChartPlayability, buildSlidePath } from './storage.js';
 
 // Helper to map MIDI note pitch smoothly to 4 piano lanes while avoiding repetitive monotony
 function assignMelodicLane(midi, prevLane, prevMidi, index) {
@@ -48,6 +48,7 @@ function buildChartsFromMotif({ bpm, melodyEvents, backingEvents }) {
     let prevLane = -1;
     let prevMidi = 65;
     let lastTime = -1;
+    let lastSlideTime = -10;
 
     const minGap =
       diff === 'easy' ? spb * 0.95 :
@@ -68,18 +69,36 @@ function buildChartsFromMotif({ bpm, melodyEvents, backingEvents }) {
 
       const lane = assignMelodicLane(ev.midi, prevLane, prevMidi, i);
       const isHold = ev.holdHint && (diff !== 'extreme' || ev.duration >= spb * 1.4);
-      const holdDur = isHold ? Math.min(ev.duration * 0.85, spb * 2.2) : 0;
+      let holdDur = isHold ? Math.min(ev.duration * 0.85, spb * 2.2) : 0;
+      const nextEv = baseNotes[i + 1];
+      if (holdDur > 0 && nextEv) {
+        holdDur = Math.min(holdDur, nextEv.time - ev.time - 0.12);
+      }
+      const cleanHoldDur = holdDur >= 0.24 ? Number(holdDur.toFixed(3)) : 0;
+
+      let slidePath = null;
+      if (
+        cleanHoldDur >= Math.max(0.55, spb * 1.15) &&
+        ev.time >= 6.0 &&
+        ev.time - lastSlideTime >= 9.5 &&
+        (!nextEv || nextEv.time - ev.time >= cleanHoldDur + 0.14)
+      ) {
+        const kind = diff === 'easy' ? 'diag' : (i % 2 === 0 ? 'diag' : 'zigzag');
+        slidePath = buildSlidePath(lane, kind, i % 2 === 0 ? 1 : -1);
+        lastSlideTime = ev.time;
+      }
 
       const noteObj = {
         time: ev.time,
         lane,
-        duration: holdDur >= 0.24 ? Number(holdDur.toFixed(3)) : 0,
+        duration: cleanHoldDur,
         midi: ev.midi,
         isChord: false,
+        ...(slidePath ? { slidePath } : {}),
       };
       notes.push(noteObj);
       lastTime = ev.time;
-      prevLane = lane;
+      prevLane = slidePath ? slidePath[slidePath.length - 1].lane : lane;
       prevMidi = ev.midi;
 
       // Add double chords on strong phrases in Medium (sparse), Hard (regular), Extreme (frequent)
@@ -101,7 +120,6 @@ function buildChartsFromMotif({ bpm, melodyEvents, backingEvents }) {
       }
 
       // Hard & Extreme: add expressive rhythmic subdivisions between spaced notes
-      const nextEv = baseNotes[i + 1];
       if (nextEv && !noteObj.duration) {
         const gap = nextEv.time - ev.time;
         if (diff === 'hard' && gap >= spb * 0.46 && i % 3 === 0) {

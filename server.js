@@ -51,17 +51,50 @@ function parseDurationTextToSec(text = '') {
 
 function cleanTrackQuery(title = '', artist = '') {
   let q = String(title || '')
-    .replace(/\([^)]*(official|video|audio|lyric|letra|hd|4k|remaster|visualizer|live|mv|m\/v|ft\.?|feat\.?)[^)]*\)/gi, '')
+    .replace(/\([^)]*(official|video|audio|lyric|letra|hd|4k|remaster|visualizer|live|mv|m\/v|ft\.?|feat\.?|remix|version|versión)[^)]*\)/gi, '')
     .replace(/\[[^\]]*(official|video|audio|lyric|letra|hd|4k|remaster|visualizer|live|mv|m\/v)[^\]]*\]/gi, '')
     .replace(/\b(official\s*(music\s*)?video|official\s*audio|lyrics?|letra|audio\s*oficial|video\s*oficial|4k|hd|remastered)\b/gi, '')
     .replace(/[|•·]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  const cleanArtist = String(artist || '').replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim();
+  const cleanArtist = String(artist || '')
+    .replace(/\s*-\s*Topic$/i, '')
+    .replace(/VEVO$/i, '')
+    .replace(/\bOfficial\b/gi, '')
+    .trim();
   if (cleanArtist && !q.toLowerCase().includes(cleanArtist.toLowerCase()) && !q.includes('-')) {
     q = `${cleanArtist} ${q}`.trim();
   }
   return q.slice(0, 100);
+}
+
+function buildBpmCandidateQueries(rawTitle = '', rawArtist = '') {
+  const base = cleanTrackQuery(rawTitle, rawArtist);
+  const candidates = [];
+  const push = (s) => {
+    const clean = String(s || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+
+  push(base);
+
+  // Query 2: simplify collab connectors (x, feat., ft., &)
+  const noCollab = base
+    .replace(/\s+(?:feat\.?|ft\.?|x|&|,)\s+/gi, ' ')
+    .replace(/[—–-]/g, ' ');
+  push(noCollab);
+
+  // Query 3: main track title after '-' + first artist word
+  const dashSplit = String(rawTitle || '').split(/\s+[-–—|]\s+/);
+  if (dashSplit.length >= 2) {
+    const mainTrack = cleanTrackQuery(dashSplit[1], '');
+    const firstArtist = cleanTrackQuery(dashSplit[0], '').split(/\s+/)[0] || '';
+    push(`${firstArtist} ${mainTrack}`);
+  } else {
+    push(cleanTrackQuery(rawTitle, ''));
+  }
+
+  return candidates.slice(0, 3);
 }
 
 function extractBalancedJson(source, startIdx) {
@@ -364,13 +397,13 @@ const server = http.createServer(async (req, res) => {
   if (urlObj.pathname === '/api/auto-bpm') {
     const rawTitle = (urlObj.searchParams.get('title') || '').trim();
     const rawArtist = (urlObj.searchParams.get('artist') || '').trim();
-    const q = cleanTrackQuery(rawTitle, rawArtist);
-    if (!q) {
+    const candidates = buildBpmCandidateQueries(rawTitle, rawArtist);
+    if (!candidates.length) {
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ bpm: null, previewUrl: null, source: 'none' }));
       return;
     }
-    const cacheKey = `autobpm::${q.toLowerCase()}`;
+    const cacheKey = `autobpm::${candidates[0].toLowerCase()}`;
     const cached = getCache(cacheKey);
     if (cached) {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
@@ -378,10 +411,18 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const searchRes = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=5`);
-      if (!searchRes.ok) throw new Error(`Deezer HTTP ${searchRes.status}`);
-      const searchData = await searchRes.json();
-      const items = Array.isArray(searchData.data) ? searchData.data : [];
+      let items = [];
+      for (const q of candidates) {
+        try {
+          const searchRes = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=5`);
+          if (!searchRes.ok) continue;
+          const searchData = await searchRes.json();
+          if (Array.isArray(searchData.data) && searchData.data.length > 0) {
+            items = searchData.data;
+            break;
+          }
+        } catch {}
+      }
 
       let payload = { bpm: null, previewUrl: null, source: 'none' };
       const firstMatch = items[0] || null;

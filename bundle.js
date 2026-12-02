@@ -632,8 +632,69 @@ function formatKeyLabel(code) {
 }
 
 /**
+ * Build a Magic Tiles 3-style diagonal, zig-zag, or wave slider path across adjacent lanes.
+ */
+function buildSlidePath(startLane, kind = 'diag', dir = 1) {
+  const lane = Math.max(0, Math.min(3, Math.round(Number(startLane) || 0)));
+  let d = dir >= 0 ? 1 : -1;
+  if (lane + d < 0 || lane + d > 3) d = -d;
+
+  if (kind === 'diag') {
+    if (lane + 2 * d >= 0 && lane + 2 * d <= 3) {
+      return [
+        { t: 0, lane },
+        { t: 0.5, lane: lane + d },
+        { t: 1, lane: lane + 2 * d },
+      ];
+    }
+    return [
+      { t: 0, lane },
+      { t: 1, lane: lane + d },
+    ];
+  }
+
+  if (kind === 'wave') {
+    if (lane + 2 * d >= 0 && lane + 2 * d <= 3) {
+      return [
+        { t: 0, lane },
+        { t: 0.34, lane: lane + d },
+        { t: 0.68, lane: lane + 2 * d },
+        { t: 1, lane: lane + d },
+      ];
+    }
+    return [
+      { t: 0, lane },
+      { t: 0.5, lane: lane + d },
+      { t: 1, lane },
+    ];
+  }
+
+  // Default 'zigzag'
+  return [
+    { t: 0, lane },
+    { t: 0.5, lane: lane + d },
+    { t: 1, lane },
+  ];
+}
+
+function normalizeSlidePath(rawPath, startLane, duration) {
+  if (!Array.isArray(rawPath) || rawPath.length < 2 || duration < 0.45) return null;
+  const pts = rawPath
+    .map((wp) => ({
+      t: Math.max(0, Math.min(1, Number(wp?.t) || 0)),
+      lane: Math.max(0, Math.min(3, Math.round(Number(wp?.lane) || 0))),
+    }))
+    .sort((a, b) => a.t - b.t);
+  pts[0].t = 0;
+  pts[0].lane = startLane;
+  pts[pts.length - 1].t = 1;
+  return pts;
+}
+
+/**
  * Sanitize any chart so tiles never visually overlap, chords have extra breathing room,
- * same-lane notes keep safe spacing, and hold tiles finish cleanly before the next incoming note.
+ * same-lane notes keep safe spacing, hold tiles finish cleanly, and exclusive slide ribbons
+ * have full spotlight clearance across lanes.
  */
 function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
   if (!Array.isArray(rawNotes) || rawNotes.length === 0) return [];
@@ -647,14 +708,19 @@ function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
 
   const sorted = rawNotes
     .filter((n) => n && Number.isFinite(Number(n.time)))
-    .map((n) => ({
-      time: Math.max(0, Number(Number(n.time).toFixed(3))),
-      lane: Math.max(0, Math.min(3, Math.floor(Number(n.lane) || 0))),
-      duration: n.duration && Number(n.duration) >= 0.24 ? Number(Number(n.duration).toFixed(3)) : 0,
-      midi: n.midi || null,
-      isChord: Boolean(n.isChord),
-      isStart: Boolean(n.isStart),
-    }))
+    .map((n) => {
+      const lane = Math.max(0, Math.min(3, Math.floor(Number(n.lane) || 0)));
+      const duration = n.duration && Number(n.duration) >= 0.24 ? Number(Number(n.duration).toFixed(3)) : 0;
+      return {
+        time: Math.max(0, Number(Number(n.time).toFixed(3))),
+        lane,
+        duration,
+        midi: n.midi || null,
+        isChord: Boolean(n.isChord),
+        isStart: Boolean(n.isStart),
+        slidePath: normalizeSlidePath(n.slidePath, lane, duration),
+      };
+    })
     .sort((a, b) => a.time - b.time || a.lane - b.lane);
 
   if (sorted.length === 0) return [];
@@ -663,7 +729,7 @@ function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
   const rawGroups = [];
   let idxStart = 0;
   if (sorted[0].isStart) {
-    rawGroups.push([{ ...sorted[0], duration: 0, isChord: false }]);
+    rawGroups.push([{ ...sorted[0], duration: 0, isChord: false, slidePath: null }]);
     idxStart = 1;
   }
 
@@ -681,6 +747,7 @@ function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
   const laneBusyUntil = [-1, -1, -1, -1];
   let prevGroupTime = -Infinity;
   let prevGroupWasChord = false;
+  let activeSlideUntil = -Infinity;
   const holdTail = Math.max(rules.sameLaneGap * 0.7, 0.14);
 
   for (let gIdx = 0; gIdx < rawGroups.length; gIdx++) {
@@ -688,6 +755,7 @@ function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
     const groupTime = rawGroup[0].time;
 
     if (gIdx > 0) {
+      if (groupTime < activeSlideUntil - 1e-6) continue;
       const requiredGap = prevGroupWasChord ? rules.minGlobalGap * 1.35 : rules.minGlobalGap;
       if (groupTime - prevGroupTime < requiredGap - 1e-6) {
         continue;
@@ -705,6 +773,30 @@ function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
     const candidates = [...byLane.values()]
       .sort((a, b) => a.lane - b.lane)
       .slice(0, gIdx === 0 && rawGroup[0].isStart ? 1 : rules.maxChord);
+
+    const slideCand = !(gIdx === 0 && rawGroup[0].isStart)
+      ? candidates.find((c) => Array.isArray(c.slidePath))
+      : null;
+
+    if (slideCand && groupTime >= laneBusyUntil[slideCand.lane] - 1e-6) {
+      const slideNote = {
+        time: groupTime,
+        lane: slideCand.lane,
+        duration: slideCand.duration,
+        midi: slideCand.midi,
+        isChord: false,
+        isStart: false,
+        slidePath: slideCand.slidePath,
+      };
+      keptGroups.push({ time: groupTime, notes: [slideNote] });
+      prevGroupTime = groupTime;
+      prevGroupWasChord = false;
+      activeSlideUntil = groupTime + slideNote.duration + Math.max(holdTail, 0.16);
+      for (let l = 0; l < 4; l++) {
+        laneBusyUntil[l] = Math.max(laneBusyUntil[l], activeSlideUntil);
+      }
+      continue;
+    }
 
     const keptNotes = [];
     const usedLanes = new Set();
@@ -731,6 +823,7 @@ function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
         midi: cand.midi,
         isChord: false,
         isStart: false,
+        slidePath: null,
       });
     }
 
@@ -758,6 +851,9 @@ function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
         const trimmed = Math.floor((nextTime - n.time - 0.10) * 1000) / 1000;
         n.duration = trimmed >= 0.24 ? trimmed : 0;
       }
+      if (n.slidePath && n.duration < 0.48) {
+        n.slidePath = null;
+      }
     }
   }
 
@@ -766,8 +862,16 @@ function sanitizeChartPlayability(rawNotes, difficulty = 'medium') {
   for (const g of keptGroups) {
     const isChord = g.notes.length > 1;
     for (const n of g.notes) {
-      n.isChord = isChord;
-      result.push(n);
+      const out = {
+        time: n.time,
+        lane: n.lane,
+        duration: n.duration,
+        midi: n.midi,
+        isChord,
+        isStart: false,
+      };
+      if (n.slidePath) out.slidePath = n.slidePath;
+      result.push(out);
     }
   }
   for (let i = 0; i < result.length; i++) {
@@ -1128,6 +1232,7 @@ function buildChartsFromMotif({ bpm, melodyEvents, backingEvents }) {
     let prevLane = -1;
     let prevMidi = 65;
     let lastTime = -1;
+    let lastSlideTime = -10;
 
     const minGap =
       diff === 'easy' ? spb * 0.95 :
@@ -1148,18 +1253,36 @@ function buildChartsFromMotif({ bpm, melodyEvents, backingEvents }) {
 
       const lane = assignMelodicLane(ev.midi, prevLane, prevMidi, i);
       const isHold = ev.holdHint && (diff !== 'extreme' || ev.duration >= spb * 1.4);
-      const holdDur = isHold ? Math.min(ev.duration * 0.85, spb * 2.2) : 0;
+      let holdDur = isHold ? Math.min(ev.duration * 0.85, spb * 2.2) : 0;
+      const nextEv = baseNotes[i + 1];
+      if (holdDur > 0 && nextEv) {
+        holdDur = Math.min(holdDur, nextEv.time - ev.time - 0.12);
+      }
+      const cleanHoldDur = holdDur >= 0.24 ? Number(holdDur.toFixed(3)) : 0;
+
+      let slidePath = null;
+      if (
+        cleanHoldDur >= Math.max(0.55, spb * 1.15) &&
+        ev.time >= 6.0 &&
+        ev.time - lastSlideTime >= 9.5 &&
+        (!nextEv || nextEv.time - ev.time >= cleanHoldDur + 0.14)
+      ) {
+        const kind = diff === 'easy' ? 'diag' : (i % 2 === 0 ? 'diag' : 'zigzag');
+        slidePath = buildSlidePath(lane, kind, i % 2 === 0 ? 1 : -1);
+        lastSlideTime = ev.time;
+      }
 
       const noteObj = {
         time: ev.time,
         lane,
-        duration: holdDur >= 0.24 ? Number(holdDur.toFixed(3)) : 0,
+        duration: cleanHoldDur,
         midi: ev.midi,
         isChord: false,
+        ...(slidePath ? { slidePath } : {}),
       };
       notes.push(noteObj);
       lastTime = ev.time;
-      prevLane = lane;
+      prevLane = slidePath ? slidePath[slidePath.length - 1].lane : lane;
       prevMidi = ev.midi;
 
       // Add double chords on strong phrases in Medium (sparse), Hard (regular), Extreme (frequent)
@@ -1181,7 +1304,6 @@ function buildChartsFromMotif({ bpm, melodyEvents, backingEvents }) {
       }
 
       // Hard & Extreme: add expressive rhythmic subdivisions between spaced notes
-      const nextEv = baseNotes[i + 1];
       if (nextEv && !noteObj.duration) {
         const gap = nextEv.time - ev.time;
         if (diff === 'hard' && gap >= spb * 0.46 && i % 3 === 0) {
@@ -1942,16 +2064,31 @@ function generateDifficultyChart(diff, data) {
     const threshold = Math.max(cfg.absMin, localMean * cfg.mult * energyMod);
     if (cur < threshold) continue;
 
-    // Soft beat-grid quantization (70% pull if within 42ms of nearest subdivision)
+    // Beat-alignment priority score & soft beat-grid pull (0.055s window, 0.85 pull)
+    const beatK = Math.round((rawT - beatPhase) / spb);
+    const beatDist = Math.abs(rawT - (beatPhase + beatK * spb));
+    const halfStep = spb * 0.5;
+    const halfK = Math.round((rawT - beatPhase) / halfStep);
+    const halfDist = Math.abs(rawT - (beatPhase + halfK * halfStep));
+    const beatBoost = beatDist <= 0.055 ? 1.45 : halfDist <= 0.050 ? 1.20 : 1.0;
+    const bassNorm = bassOnset[f] / maxBass;
+    const priorityScore = (cur + bassNorm * 0.35) * beatBoost;
+
     const kGrid = Math.round((rawT - beatPhase) / gridStep);
     const gridT = beatPhase + kGrid * gridStep;
     const deltaGrid = gridT - rawT;
     let snappedT = rawT;
-    if (Math.abs(deltaGrid) <= 0.042 && gridT >= 0.30 && gridT <= duration - 0.6) {
-      snappedT = rawT + deltaGrid * 0.7;
+    if (Math.abs(deltaGrid) <= 0.055 && gridT >= 0.30 && gridT <= duration - 0.6) {
+      snappedT = rawT + deltaGrid * 0.85;
     }
 
-    if (snappedT - lastPeakTime < cfg.minGap) continue;
+    if (snappedT - lastPeakTime < cfg.minGap) {
+      if (peaks.length > 0 && priorityScore > peaks[peaks.length - 1].score * 1.12) {
+        peaks.pop();
+      } else {
+        continue;
+      }
+    }
 
     // Check sustained energy after peak for natural hold notes
     let sustainFrames = 0;
@@ -1967,7 +2104,8 @@ function generateDifficultyChart(diff, data) {
     peaks.push({
       time: Number(snappedT.toFixed(3)),
       strength: cur,
-      bass: bassOnset[f] / maxBass,
+      score: priorityScore,
+      bass: bassNorm,
       brightness: tilt[f],
       energy: sectionEnergy[f],
       sustainSec,
@@ -1999,6 +2137,7 @@ function generateDifficultyChart(diff, data) {
   const notes = [];
   let prevLane = 1;
   let prevBright = 0.5;
+  let lastSlideTime = -10;
   const laneBusyUntil = [-1, -1, -1, -1];
 
   for (let i = 0; i < peaks.length; i++) {
@@ -2039,15 +2178,30 @@ function generateDifficultyChart(diff, data) {
       if (holdDur < 0.26) holdDur = 0;
     }
 
+    let slidePath = null;
+    if (holdDur >= 0.58 && p.energy >= 0.50 && p.time >= 4.0 && p.time - lastSlideTime >= 8.5) {
+      const kind = diff === 'easy' ? 'diag' : (i % 2 === 0 ? 'diag' : 'zigzag');
+      const dir = p.brightness >= prevBright ? 1 : -1;
+      slidePath = buildSlidePath(lane, kind, dir);
+      lastSlideTime = p.time;
+    }
+
     const tile = {
       time: p.time,
       lane,
       duration: holdDur,
       isChord: false,
+      ...(slidePath ? { slidePath } : {}),
     };
     notes.push(tile);
-    laneBusyUntil[lane] = p.time + holdDur;
-    prevLane = lane;
+    if (slidePath) {
+      const endUntil = p.time + holdDur + 0.14;
+      for (let l = 0; l < 4; l++) laneBusyUntil[l] = Math.max(laneBusyUntil[l], endUntil);
+      prevLane = slidePath[slidePath.length - 1].lane;
+    } else {
+      laneBusyUntil[lane] = p.time + holdDur;
+      prevLane = lane;
+    }
     prevBright = prevBright * 0.5 + p.brightness * 0.5;
 
     // Add simultaneous double-chord tile on strong bass drops during energetic sections
@@ -2266,6 +2420,15 @@ async function searchYouTubeVideos(query, { signal } = {}) {
   }
   throw lastError || new Error('No se pudo buscar en YouTube.');
 }
+
+function normalizeBpmForTitle(bpm, title = '', artist = '') {
+  let val = Number(bpm) || 120;
+  const t = `${title} ${artist}`.toLowerCase();
+  const isFastGenre = /dnb|drum\s*&?\s*bass|nightcore|speed\s*up|sped\s*up|hardstyle|phonk|happy\s*hardcore|metal|eurobeat/i.test(t);
+  while (val > 0 && val < 74) val *= 2;
+  while (val > 168 && !isFastGenre) val = Math.round(val / 2);
+  return Math.max(65, Math.min(195, Math.round(val)));
+}
 async function autoDetectYouTubeBpm({ title = '', artist = '' } = {}) {
   const fallbackBpm = guessBpmFromTitle(title, artist);
   const apiBase = getApiBaseUrl();
@@ -2282,9 +2445,9 @@ async function autoDetectYouTubeBpm({ title = '', artist = '' } = {}) {
       ? `${data.matchedArtist ? `${data.matchedArtist} — ` : ''}${data.matchedTitle}`
       : '';
 
-    if (typeof data.bpm === 'number' && data.bpm >= 65 && data.bpm <= 195) {
+    if (typeof data.bpm === 'number' && data.bpm >= 45 && data.bpm <= 240) {
       return {
-        bpm: Math.round(data.bpm),
+        bpm: normalizeBpmForTitle(data.bpm, title, artist),
         beatOffset: 0,
         source: 'studio',
         detail: matchDetail,
@@ -2296,10 +2459,10 @@ async function autoDetectYouTubeBpm({ title = '', artist = '' } = {}) {
       if (audioRes.ok) {
         const buf = await audioRes.arrayBuffer();
         const dsp = await detectBpmFromAudioArrayBuffer(buf);
-        const clamped = Math.max(65, Math.min(195, Math.round(dsp.bpm || fallbackBpm)));
+        const clamped = normalizeBpmForTitle(dsp.bpm || fallbackBpm, title, artist);
         return {
           bpm: clamped,
-          beatOffset: 0,
+          beatOffset: dsp.beatPhase || 0,
           source: 'audio-dsp',
           detail: matchDetail,
         };
@@ -2628,52 +2791,52 @@ function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, startOffset
   const k0 = Math.ceil((minFirstBeat - beatPhase - 1e-6) / spb);
   const firstBeatSec = beatPhase + Math.max(0, k0) * spb;
 
-  // Multi-motif 4-beat phrase bank: [beatOffset, holdBeats, allowChord]
+  // Beat-locked 4-beat phrase bank: [beatOffset, holdBeats, allowChord]
   const phraseBank = {
     easy: {
       0: [
-        [ [0, 0.9], [2, 0] ],
-        [ [0, 0], [1.5, 0.8], [3, 0] ],
-        [ [0, 1.2], [2, 0.8] ],
+        [ [0, 1.0], [2, 1.0] ],
+        [ [0, 0], [1, 0], [2, 1.0] ],
+        [ [0, 1.2], [2, 0], [3, 0] ],
       ],
       1: [
-        [ [0, 0], [1, 0], [2, 0.8], [3.5, 0] ],
-        [ [0, 0], [1, 0], [2, 0], [3, 0.7] ],
-        [ [0, 0.7], [1.5, 0], [2.5, 0], [3.5, 0] ],
+        [ [0, 0], [1, 0], [2, 0], [3, 0] ],
+        [ [0, 0.9], [1.5, 0], [2, 0], [3, 0] ],
+        [ [0, 0], [1, 0], [2, 0.9], [3.5, 0] ],
       ],
       2: [
         [ [0, 0], [1, 0], [2, 0], [3, 0] ],
-        [ [0, 0], [1, 0], [2, 0.65], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.5, 0], [1.5, 0], [2, 0], [3, 0] ],
+        [ [0, 0], [1, 0], [2, 0], [2.5, 0], [3, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0], [2, 0], [3, 0] ],
       ],
     },
     medium: {
       0: [
-        [ [0, 0.8], [1.5, 0], [2.5, 0], [3.5, 0] ],
-        [ [0, 0], [1, 0.75], [2.5, 0], [3, 0] ],
-        [ [0, 0.9], [1.5, 0], [2, 0], [3, 0.7] ],
+        [ [0, 0.9], [1, 0], [2, 0.9], [3, 0] ],
+        [ [0, 0], [1, 0.85], [2, 0], [3, 0] ],
+        [ [0, 0.9], [1.5, 0], [2, 0], [3, 0.8] ],
       ],
       1: [
-        [ [0, 0], [0.5, 0], [1.5, 0], [2, 0.7], [3, 0], [3.5, 0] ],
-        [ [0, 0, true], [1, 0], [1.5, 0], [2.5, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.75, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3.25, 0] ],
+        [ [0, 0, true], [1, 0], [1.5, 0], [2, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0], [2, 0.85], [3, 0], [3.5, 0] ],
+        [ [0, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0] ],
       ],
       2: [
-        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0], [2.5, 0], [3, 0.65], [3.75, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0], [2.5, 0], [3, 0.75] ],
         [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.5, 0], [1, 0, true], [1.5, 0], [2, 0], [2.5, 0], [3, 0], [3.5, 0], [3.75, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0, true], [1.5, 0], [2, 0], [2.5, 0], [3, 0], [3.5, 0] ],
       ],
     },
     hard: {
       0: [
-        [ [0, 0.7], [1, 0], [1.5, 0], [2, 0], [2.5, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.75, 0], [1.5, 0], [2, 0.65], [3, 0], [3.5, 0] ],
-        [ [0, 0, true], [0.5, 0], [1.5, 0], [2, 0], [2.5, 0.6], [3.5, 0] ],
+        [ [0, 0.8], [1, 0], [1.5, 0], [2, 0], [2.5, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0], [1, 0], [1.5, 0], [2, 0.75], [3, 0], [3.5, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [2, 0], [2.5, 0.7], [3.5, 0] ],
       ],
       1: [
-        [ [0, 0, true], [0.5, 0], [1, 0], [1.25, 0], [1.5, 0], [2, 0.55], [2.75, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
-        [ [0, 0], [0.5, 0], [1, 0, true], [1.25, 0], [1.5, 0], [2, 0], [2.25, 0], [2.5, 0], [3, 0.55], [3.75, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0.65], [3, 0], [3.5, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0, true], [1.5, 0], [2, 0], [2.5, 0], [3, 0.6], [3.5, 0] ],
       ],
       2: [
         [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [2.75, 0], [3, 0], [3.25, 0], [3.5, 0] ],
@@ -2683,14 +2846,14 @@ function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, startOffset
     },
     extreme: {
       0: [
-        [ [0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0.55], [2.75, 0], [3, 0], [3.25, 0], [3.5, 0], [3.75, 0] ],
-        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [2, 0], [2.25, 0], [2.5, 0.5], [3.25, 0], [3.5, 0] ],
-        [ [0, 0], [0.25, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [2.75, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0.6], [2.75, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.5, 0], [2, 0], [2.5, 0.55], [3, 0], [3.5, 0] ],
+        [ [0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
       ],
       1: [
-        [ [0, 0, true], [0.25, 0], [0.5, 0], [1, 0], [1.25, 0], [1.5, 0], [1.75, 0], [2, 0, true], [2.5, 0], [2.75, 0], [3, 0], [3.25, 0], [3.5, 0] ],
-        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.25, 0], [1.5, 0, true], [2, 0], [2.25, 0], [2.5, 0], [2.75, 0], [3, 0], [3.5, 0], [3.75, 0] ],
-        [ [0, 0, true], [0.25, 0], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [1.75, 0], [2, 0, true], [2.25, 0], [2.5, 0], [3, 0], [3.25, 0], [3.5, 0], [3.75, 0] ],
+        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
+        [ [0, 0, true], [0.5, 0], [1, 0], [1.25, 0], [1.5, 0, true], [2, 0], [2.5, 0], [3, 0], [3.5, 0], [3.75, 0] ],
+        [ [0, 0, true], [0.5, 0], [0.75, 0], [1, 0], [1.5, 0], [1.75, 0], [2, 0, true], [2.5, 0], [3, 0], [3.5, 0] ],
       ],
       2: [
         [
@@ -2770,6 +2933,7 @@ function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, startOffset
     };
 
     let lastTime = -1;
+    let lastSlideBar = -10;
     for (let bar = 0; bar * 4 < totalBeats; bar++) {
       // Determine section energy across the song arc
       const progress = (bar * 4) / Math.max(1, totalBeats);
@@ -2779,6 +2943,42 @@ function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, startOffset
       else if (bar % 8 === 7) energy = 2; // Pre-chorus build
 
       if (bar % 4 === 0 && rng() < 0.55) motifDir *= -1;
+
+      // Exclusive climax/bridge diagonal or zig-zag spotlight ribbon
+      const wantsSlider =
+        bar >= 3 &&
+        bar - lastSlideBar >= 6 &&
+        (energy === 2 || bar % 8 === 7) &&
+        (bar % 8 === 7 || rng() < 0.45);
+      const slideTime = Number((firstBeatSec + bar * 4 * spb).toFixed(3));
+      const slideDur = Number(Math.min(Math.max(0.75, (diff === 'easy' ? 2.0 : 2.5) * spb), 1.95).toFixed(3));
+
+      if (
+        wantsSlider &&
+        slideTime + slideDur < playableEnd - 0.6 &&
+        slideTime >= laneBusyUntil[prevLane] + 0.1
+      ) {
+        const kind =
+          diff === 'easy'
+            ? 'diag'
+            : diff === 'medium'
+              ? (bar % 2 === 0 ? 'diag' : 'zigzag')
+              : ['zigzag', 'wave', 'diag'][bar % 3];
+        const slidePath = buildSlidePath(prevLane, kind, motifDir);
+        notes.push({
+          time: slideTime,
+          lane: prevLane,
+          duration: slideDur,
+          isChord: false,
+          slidePath,
+        });
+        const endUntil = slideTime + slideDur + 0.16;
+        for (let l = 0; l < 4; l++) laneBusyUntil[l] = Math.max(laneBusyUntil[l], endUntil);
+        prevLane = slidePath[slidePath.length - 1].lane;
+        lastTime = slideTime + slideDur;
+        lastSlideBar = bar;
+        continue;
+      }
 
       const bank = phraseBank[diff][energy];
       // Phrase structure: A -> A' -> A -> Fill/Cadence (or seeded variation)
@@ -2791,6 +2991,10 @@ function generateYouTubeCharts({ videoId, bpm = 120, duration = 180, startOffset
 
       for (let i = 0; i < pat.length; i++) {
         const [beatOff, holdBeats, allowChord] = pat[i];
+        // On hard/extreme, keep 16th subdivisions focused on phrase cadences & climax fills
+        if ((diff === 'hard' || diff === 'extreme') && (beatOff * 4) % 2 !== 0 && energy < 2 && barInPhrase !== 3) {
+          continue;
+        }
         const beatPos = bar * 4 + beatOff;
         const time = Number((firstBeatSec + beatPos * spb).toFixed(3));
         if (time >= playableEnd) break;
@@ -2906,6 +3110,7 @@ class GameEngine {
     this.laneMissY = [0, 0, 0, 0]; // vertical center for red wrong-tile flash
     this.activeHolds = [null, null, null, null];
     this.pointerToLane = new Map();
+    this.pointerPositions = new Map();
 
     // Scoring & feedback
     this.score = 0;
@@ -2947,14 +3152,27 @@ class GameEngine {
     this._onKeyDown = (e) => this.handleKeyDown(e);
     this._onKeyUp = (e) => this.handleKeyUp(e);
     this._onPointerDown = (e) => this.handlePointerDown(e);
+    this._onPointerMove = (e) => this.handlePointerMove(e);
     this._onPointerUp = (e) => this.handlePointerUp(e);
 
     window.addEventListener('resize', this._onResize);
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
     this.canvas.addEventListener('pointerdown', this._onPointerDown);
+    window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
     window.addEventListener('pointercancel', this._onPointerUp);
+  }
+
+  destroy() {
+    this.stop();
+    window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('keyup', this._onKeyUp);
+    this.canvas?.removeEventListener('pointerdown', this._onPointerDown);
+    window.removeEventListener('pointermove', this._onPointerMove);
+    window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
   }
 
   resize() {
@@ -3012,6 +3230,7 @@ class GameEngine {
       duration: n.duration || 0,
       midi: n.midi || null,
       isChord: Boolean(n.isChord),
+      slidePath: Array.isArray(n.slidePath) ? n.slidePath.map((wp) => ({ ...wp })) : null,
       isStart: idx === 0,
       state: 'pending', // 'pending' | 'holding' | 'hit' | 'missed'
       holdProgress: 0,
@@ -3505,6 +3724,7 @@ class GameEngine {
     this.hitTileFlashes = [];
     this.laneMissY = [0, 0, 0, 0];
     this.pointerToLane.clear();
+    this.pointerPositions.clear();
   }
 
   // ==================== INPUT HANDLING ====================
@@ -3562,14 +3782,78 @@ class GameEngine {
     const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * this.height;
     const lane = Math.max(0, Math.min(LANE_COUNT - 1, Math.floor((x / this.width) * LANE_COUNT)));
     this.pointerToLane.set(e.pointerId, lane);
+    this.pointerPositions.set(e.pointerId, { lane, x, y });
     this._pressLane(lane, { isPointer: true, pointerY: y });
   }
 
+  handlePointerMove(e) {
+    if (this.state !== 'playing') return;
+    if (!this.pointerToLane.has(e.pointerId)) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * this.width;
+    const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * this.height;
+    const newLane = Math.max(0, Math.min(LANE_COUNT - 1, Math.floor((x / this.width) * LANE_COUNT)));
+    const oldLane = this.pointerToLane.get(e.pointerId);
+    this.pointerPositions.set(e.pointerId, { lane: newLane, x, y });
+
+    if (newLane !== oldLane) {
+      const held = this.activeHolds[oldLane];
+      if (held && held.state === 'holding' && Array.isArray(held.slidePath)) {
+        this.activeHolds[oldLane] = null;
+        this.activeHolds[newLane] = held;
+        this.lanePressed[oldLane] = false;
+        this.lanePressed[newLane] = true;
+        this.laneFlash[newLane] = 0.75;
+        this.pointerToLane.set(e.pointerId, newLane);
+        this._spawnBurst(newLane, Math.max(24, Math.min(this.height - 24, y)), '#38bdf8', 5);
+      }
+    }
+  }
+
   handlePointerUp(e) {
+    this.pointerPositions.delete(e.pointerId);
     if (!this.pointerToLane.has(e.pointerId)) return;
     const lane = this.pointerToLane.get(e.pointerId);
     this.pointerToLane.delete(e.pointerId);
     this._releaseLane(lane);
+  }
+
+  _getSlideLaneAt(note, progress) {
+    const path = note?.slidePath;
+    if (!Array.isArray(path) || path.length < 2) return note?.lane || 0;
+    const t = Math.max(0, Math.min(1, Number(progress) || 0));
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = path[i];
+      const b = path[i + 1];
+      if (t <= b.t || i === path.length - 2) {
+        const span = Math.max(1e-5, b.t - a.t);
+        const local = Math.max(0, Math.min(1, (t - a.t) / span));
+        return a.lane + (b.lane - a.lane) * local;
+      }
+    }
+    return path[path.length - 1].lane;
+  }
+
+  _findActiveHoldForLaneTransfer(lane) {
+    for (let l = 0; l < LANE_COUNT; l++) {
+      const held = this.activeHolds[l];
+      if (!held || held.state !== 'holding' || !Array.isArray(held.slidePath)) continue;
+      const curFloat = this._getSlideLaneAt(held, held.holdProgress || 0);
+      const touchesLane = held.slidePath.some((wp) => wp.lane === lane);
+      if (touchesLane || Math.abs(curFloat - lane) <= 1.05) {
+        return { held, fromLane: l };
+      }
+    }
+    return null;
+  }
+
+  _transferActiveHold(fromLane, toLane, held, effectY) {
+    this.activeHolds[fromLane] = null;
+    this.activeHolds[toLane] = held;
+    this.laneFlash[toLane] = 0.85;
+    this.score += Math.round(25 * this.diffCfg.scoreMult);
+    this._spawnBurst(toLane, effectY, '#38bdf8', 7);
+    this._emitHud();
   }
 
   _pressLane(lane, opts = {}) {
@@ -3667,6 +3951,13 @@ class GameEngine {
         }
       }
 
+      // Check if an active diagonal/zig-zag slider is passing through this lane
+      const pointerTransfer = this._findActiveHoldForLaneTransfer(lane);
+      if (pointerTransfer) {
+        this._transferActiveHold(pointerTransfer.fromLane, lane, pointerTransfer.held, opts.pointerY);
+        return;
+      }
+
       // Empty white lane click -> red flash at clicked position
       this.laneMissRect[lane] = 0.42;
       this.laneMissY[lane] = Math.max(
@@ -3690,6 +3981,14 @@ class GameEngine {
         bounds: keyHit.bounds,
       });
     } else {
+      // Allow keyboard lane transfer along an active diagonal/zig-zag slider without penalty
+      const keyTransfer = this._findActiveHoldForLaneTransfer(lane);
+      if (keyTransfer) {
+        const b = this._getTileBounds(keyTransfer.held, judgeTime, metrics);
+        const curY = Math.max(24, Math.min(this.height - 24, b.bottomY - (keyTransfer.held.holdProgress || 0) * b.holdPx));
+        this._transferActiveHold(keyTransfer.fromLane, lane, keyTransfer.held, curY);
+        return;
+      }
       // Tapped an empty white lane! Authentic Magic Tiles 3 red tile penalty!
       this.laneMissRect[lane] = 0.42;
       this.laneMissY[lane] = metrics.hitY - metrics.tileBaseH * 0.26;
@@ -3746,6 +4045,25 @@ class GameEngine {
     this.lanePressed[lane] = false;
     const held = this.activeHolds[lane];
     if (held && held.state === 'holding') {
+      // If a zig-zag/diagonal slider is active and another touched/pressed lane matches, hand off cleanly
+      if (Array.isArray(held.slidePath)) {
+        const curFloat = this._getSlideLaneAt(held, held.holdProgress || 0);
+        let handoff = -1;
+        for (let other = 0; other < LANE_COUNT; other++) {
+          if (other !== lane && this.lanePressed[other]) {
+            if (Math.abs(curFloat - other) <= 1.25 || held.slidePath.some((wp) => wp.lane === other)) {
+              handoff = other;
+              break;
+            }
+          }
+        }
+        if (handoff !== -1) {
+          this.activeHolds[lane] = null;
+          this.activeHolds[handoff] = held;
+          return;
+        }
+      }
+
       const offsetSec = (this.settings?.syncOffsetMs || 0) / 1000;
       const judgeTime = this.songTime + offsetSec;
       const b = this._getTileBounds(held, judgeTime);
@@ -3866,14 +4184,12 @@ class GameEngine {
     }
   }
 
-  _spawnBurst(lane, y, color, count = 10) {
-    const laneW = this.width / LANE_COUNT;
-    const cx = (lane + 0.5) * laneW;
+  _spawnBurstAtX(cx, y, laneW, color, count = 10) {
     for (let i = 0; i < count; i++) {
-      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const ang = (Math.PI * 2 * i) / Math.max(1, count) + (Math.random() - 0.5) * 0.4;
       const spd = 90 + Math.random() * 210;
       this.particles.push({
-        x: cx + (Math.random() - 0.5) * laneW * 0.55,
+        x: cx + (Math.random() - 0.5) * laneW * 0.45,
         y: y + (Math.random() - 0.5) * 18,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd - 60,
@@ -3882,6 +4198,12 @@ class GameEngine {
         color,
       });
     }
+  }
+
+  _spawnBurst(lane, y, color, count = 10) {
+    const laneW = this.width / LANE_COUNT;
+    const cx = (lane + 0.5) * laneW;
+    this._spawnBurstAtX(cx, y, laneW, color, count);
   }
 
   // ==================== MAIN UPDATE & RENDER LOOP ====================
@@ -3958,13 +4280,13 @@ class GameEngine {
         if (Number.isFinite(ytNow) && Math.abs(ytNow - this.ytLastRawTime) > 0.002) {
           this.ytLastRawTime = ytNow;
           const drift = ytNow - (this.songTime + dt);
-          if (Math.abs(drift) > 0.45) {
+          if (Math.abs(drift) > 0.24) {
             this.songTime = Math.max(0, ytNow);
             stepDt = 0;
-          } else if (drift > 0.025) {
-            stepDt = dt + Math.min(drift * 0.3, 0.035);
-          } else if (drift < -0.025) {
-            stepDt = Math.max(0, dt + Math.max(drift * 0.3, -dt * 0.6));
+          } else if (drift > 0.014) {
+            stepDt = dt + Math.min(drift * 0.42, 0.045);
+          } else if (drift < -0.014) {
+            stepDt = Math.max(0, dt + Math.max(drift * 0.42, -dt * 0.65));
           }
         }
       }
@@ -4005,17 +4327,24 @@ class GameEngine {
       this.score += Math.round(dt * 150 * this.diffCfg.scoreMult);
 
       const holdBounds = this._getTileBounds(held, judgeTime, metrics);
-      const anchorY = Math.max(24, Math.min(this.height - 24, holdBounds.bottomY - 26));
+      const laneW = this.width / LANE_COUNT;
+      const curLaneFloat = Array.isArray(held.slidePath)
+        ? this._getSlideLaneAt(held, prog)
+        : held.lane;
+      const curX = (curLaneFloat + 0.5) * laneW;
+      const anchorY = Array.isArray(held.slidePath)
+        ? Math.max(24, Math.min(this.height - 24, holdBounds.bottomY - prog * holdBounds.holdPx))
+        : Math.max(24, Math.min(this.height - 24, holdBounds.bottomY - 26));
 
       if (Math.random() < 0.45) {
-        this._spawnBurst(l, anchorY, '#38bdf8', 1);
+        this._spawnBurstAtX(curX, anchorY, laneW, '#38bdf8', 1);
       }
 
       if (prog >= 1) {
         held.state = 'hit';
         this.activeHolds[l] = null;
         this.score += Math.round(80 * this.diffCfg.scoreMult);
-        this._spawnBurst(l, anchorY, '#f59e0b', 10);
+        this._spawnBurstAtX(curX, anchorY, laneW, '#f59e0b', 10);
       }
     }
 
@@ -4317,6 +4646,12 @@ class GameEngine {
 
       if (n.state === 'hit') continue;
 
+      // Exclusive Magic Tiles 3 diagonal / zig-zag slider ribbon
+      if (Array.isArray(n.slidePath) && n.slidePath.length >= 2) {
+        this._renderSlideTile(ctx, n, topY, bottomY, holdPx, laneW, theme, now);
+        continue;
+      }
+
       // Sculpted 3D Glossy Piano Tile
       const tGrad = ctx.createLinearGradient(x, topY, x + tw, bottomY);
       tGrad.addColorStop(0, theme.tileStops[0]);
@@ -4561,6 +4896,133 @@ class GameEngine {
     if (this.state === 'playing' && this.ytStatusOverlay) {
       this._renderStatusBanner(ctx, w, h, this.ytStatusOverlay);
     }
+
+    ctx.restore();
+  }
+
+  _renderSlideTile(ctx, n, topY, bottomY, holdPx, laneW, theme, now) {
+    const startPad = 24;
+    const endPad = 22;
+    const travelPx = Math.max(20, holdPx - startPad - endPad);
+    const pts = n.slidePath.map((wp) => ({
+      x: (wp.lane + 0.5) * laneW,
+      y: bottomY - startPad - wp.t * travelPx,
+      t: wp.t,
+    }));
+
+    const tracePolyline = (points) => {
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].x, points[i].y);
+      }
+    };
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    // Outer luminous border ribbon
+    ctx.save();
+    ctx.shadowColor = `rgba(${theme.glowRgb}, 0.5)`;
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = theme.chordBorder;
+    ctx.lineWidth = laneW * 0.72;
+    tracePolyline(pts);
+    ctx.stroke();
+    ctx.restore();
+
+    // Rich inner ribbon body
+    const bodyGrad = ctx.createLinearGradient(0, bottomY, 0, topY);
+    bodyGrad.addColorStop(0, theme.tileStops[0]);
+    bodyGrad.addColorStop(0.5, theme.tileStops[1]);
+    bodyGrad.addColorStop(1, theme.tileStops[3]);
+    ctx.strokeStyle = bodyGrad;
+    ctx.lineWidth = laneW * 0.64;
+    tracePolyline(pts);
+    ctx.stroke();
+
+    // Inner bright rail track
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.lineWidth = 6;
+    tracePolyline(pts);
+    ctx.stroke();
+
+    // Intermediate corner diamond nodes
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i];
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = n.state === 'holding' && (n.holdProgress || 0) >= p.t ? '#fbbf24' : '#e0f2fe';
+      ctx.fillRect(-6, -6, 12, 12);
+      ctx.restore();
+    }
+
+    // Active progress fill along the diagonal/zig-zag path while holding
+    if (n.state === 'holding' && n.holdProgress > 0) {
+      const prog = Math.max(0, Math.min(1, n.holdProgress));
+      const partialPts = [{ x: pts[0].x, y: pts[0].y }];
+      let headPt = pts[0];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (prog >= b.t) {
+          partialPts.push({ x: b.x, y: b.y });
+          headPt = b;
+        } else {
+          const span = Math.max(1e-5, b.t - a.t);
+          const local = Math.max(0, Math.min(1, (prog - a.t) / span));
+          headPt = {
+            x: a.x + (b.x - a.x) * local,
+            y: a.y + (b.y - a.y) * local,
+          };
+          partialPts.push(headPt);
+          break;
+        }
+      }
+
+      const activeGrad = ctx.createLinearGradient(0, pts[0].y, 0, pts[pts.length - 1].y);
+      activeGrad.addColorStop(0, '#38bdf8');
+      activeGrad.addColorStop(0.6, '#22d3ee');
+      activeGrad.addColorStop(1, '#fbbf24');
+      ctx.strokeStyle = activeGrad;
+      ctx.lineWidth = laneW * 0.42;
+      tracePolyline(partialPts);
+      ctx.stroke();
+
+      // Bright comet orb at current position
+      ctx.save();
+      ctx.shadowColor = '#fbbf24';
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(headPt.x, headPt.y, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Pulsing start anchor disc + directional chevron pointing toward next waypoint
+    const p0 = pts[0];
+    const p1 = pts[1];
+    const pulseR = 16 + Math.sin(now * 0.008) * 2.5;
+    ctx.strokeStyle = n.state === 'holding' ? 'rgba(56, 189, 248, 0.78)' : 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(p0.x, p0.y, pulseR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(p0.x, p0.y, 13, 0, Math.PI * 2);
+    ctx.fillStyle = n.state === 'holding' ? '#38bdf8' : '#ffffff';
+    ctx.fill();
+
+    const dirChevron = p1.x >= p0.x ? '›' : '‹';
+    ctx.fillStyle = n.state === 'holding' ? '#ffffff' : theme.startBot;
+    ctx.font = '800 18px "Space Grotesk", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(dirChevron, p0.x, p0.y - 0.5);
 
     ctx.restore();
   }
@@ -5056,8 +5518,8 @@ async function startSelectedGame() {
   const song = getSelectedSong();
   if (!song) return;
 
-  // Ensure YouTube chart exists if created/edited
-  if (song.source === 'youtube' && (!song.charts || !song.charts[state.selectedDiff]?.length)) {
+  // Ensure YouTube chart exists & upgrades seamlessly to v2 beat-locked rhythm + exclusive sliders
+  if (song.source === 'youtube' && (song.chartVersion !== 2 || !song.charts || !song.charts[state.selectedDiff]?.length)) {
     song.charts = generateYouTubeCharts({
       videoId: song.videoId,
       bpm: song.bpm,
@@ -5065,6 +5527,7 @@ async function startSelectedGame() {
       startOffset: song.startOffset || 0,
       beatOffset: song.beatOffset || 0,
     });
+    song.chartVersion = 2;
   }
 
   // Switch view to gameplay
@@ -5640,6 +6103,7 @@ async function handleSaveYouTubeSong({ playAfter = true } = {}) {
     beatOffset,
     thumbnail: state.ytDraft.thumbnail,
     charts,
+    chartVersion: 2,
     createdAt: existing ? (existing.createdAt || Date.now()) : Date.now(),
   };
 

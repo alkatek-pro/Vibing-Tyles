@@ -438,8 +438,8 @@ async function startSelectedGame() {
   const song = getSelectedSong();
   if (!song) return;
 
-  // Ensure YouTube chart exists if created/edited
-  if (song.source === 'youtube' && (!song.charts || !song.charts[state.selectedDiff]?.length)) {
+  // Ensure YouTube chart exists & upgrades seamlessly to v2 beat-locked rhythm + exclusive sliders
+  if (song.source === 'youtube' && (song.chartVersion !== 2 || !song.charts || !song.charts[state.selectedDiff]?.length)) {
     song.charts = generateYouTubeCharts({
       videoId: song.videoId,
       bpm: song.bpm,
@@ -447,6 +447,7 @@ async function startSelectedGame() {
       startOffset: song.startOffset || 0,
       beatOffset: song.beatOffset || 0,
     });
+    song.chartVersion = 2;
   }
 
   // Switch view to gameplay
@@ -1022,6 +1023,7 @@ async function handleSaveYouTubeSong({ playAfter = true } = {}) {
     beatOffset,
     thumbnail: state.ytDraft.thumbnail,
     charts,
+    chartVersion: 2,
     createdAt: existing ? (existing.createdAt || Date.now()) : Date.now(),
   };
 
